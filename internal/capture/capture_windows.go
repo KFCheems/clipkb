@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"clipkb/internal/assets"
 )
 
 var (
@@ -24,6 +26,11 @@ var (
 	procGetForegroundWindow = user32.NewProc("GetForegroundWindow")
 	procGetWindowTextW      = user32.NewProc("GetWindowTextW")
 	procGetWindowRect       = user32.NewProc("GetWindowRect")
+	procSetWindowRgn        = user32.NewProc("SetWindowRgn")
+	procSetLayeredAttrs     = user32.NewProc("SetLayeredWindowAttributes")
+	procLoadImageW          = user32.NewProc("LoadImageW")
+	procDrawIconEx          = user32.NewProc("DrawIconEx")
+	procDestroyIcon         = user32.NewProc("DestroyIcon")
 	procKeybdEvent          = user32.NewProc("keybd_event")
 	procOpenClipboard       = user32.NewProc("OpenClipboard")
 	procCloseClipboard      = user32.NewProc("CloseClipboard")
@@ -52,6 +59,9 @@ var (
 	procDeleteObject        = gdi32.NewProc("DeleteObject")
 	procCreateFontW         = gdi32.NewProc("CreateFontW")
 	procSelectObject        = gdi32.NewProc("SelectObject")
+	procCreateRoundRectRgn  = gdi32.NewProc("CreateRoundRectRgn")
+	procCreatePen           = gdi32.NewProc("CreatePen")
+	procRoundRect           = gdi32.NewProc("RoundRect")
 	procGetDpiForSystem     = user32.NewProc("GetDpiForSystem")
 	procGlobalLock          = kernel32.NewProc("GlobalLock")
 	procGlobalUnlock        = kernel32.NewProc("GlobalUnlock")
@@ -79,6 +89,8 @@ const (
 	wsExTopmost     = 0x00000008
 	wsExToolWindow  = 0x00000080
 	wsExNoActivate  = 0x08000000
+	wsExLayered     = 0x00080000
+	lwaAlpha        = 0x00000002
 	swShowNoActive  = 4
 	dtCenter        = 0x00000001
 	dtVCenter       = 0x00000004
@@ -308,12 +320,12 @@ func showFloatingAddButton(x, y int32, timeout time.Duration) bool {
 
 	title, _ := syscall.UTF16PtrFromString("+ 知识库")
 	hwnd, _, _ := procCreateWindowExW.Call(
-		wsExTopmost|wsExToolWindow|wsExNoActivate,
+		wsExTopmost|wsExToolWindow|wsExNoActivate|wsExLayered,
 		uintptr(unsafe.Pointer(className)),
 		uintptr(unsafe.Pointer(title)),
-		wsPopup|wsBorder,
+		wsPopup,
 		uintptr(x), uintptr(y),
-		uintptr(pillScale(82)), uintptr(pillScale(28)),
+		uintptr(pillScale(34)), uintptr(pillScale(34)),
 		0, 0, hInst, 0,
 	)
 	if hwnd == 0 {
@@ -324,6 +336,13 @@ func showFloatingAddButton(x, y int32, timeout time.Duration) bool {
 	popupClicked[hwnd] = false
 	popupStateMu.Unlock()
 
+	sz := pillScale(34)
+	rad := pillScale(11)
+	rgn, _, _ := procCreateRoundRectRgn.Call(0, 0, uintptr(sz+1), uintptr(sz+1), uintptr(rad*2), uintptr(rad*2))
+	if rgn != 0 {
+		procSetWindowRgn.Call(hwnd, rgn, 1)
+	}
+	procSetLayeredAttrs.Call(hwnd, 0, 224, lwaAlpha) // ~88% translucent glass look
 	procSetTimer.Call(hwnd, popupTimerID, uintptr(timeout.Milliseconds()), 0)
 	procSetTimer.Call(hwnd, watchTimerID, 40, 0)
 	procShowWindow.Call(hwnd, swShowNoActive)
@@ -350,26 +369,27 @@ func floatingWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr 
 	case wmPaint:
 		var ps paintStruct
 		hdc, _, _ := procBeginPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
-		// Indigo background (#3B5BDB -> BGR 0xDB5B3B)
-		brush, _, _ := procCreateSolidBrush.Call(0x00DB5B3B)
-		procFillRect.Call(hdc, uintptr(unsafe.Pointer(&ps.RcPaint)), brush)
+		sz := pillScale(34)
+		// Soft translucent indigo glass fill + luminous border
+		brush, _, _ := procCreateSolidBrush.Call(0x00E84B5B) // BGR indigo-violet
+		pen, _, _ := procCreatePen.Call(0, 1, 0x00FFFFFF)
+		oldB, _, _ := procSelectObject.Call(hdc, brush)
+		oldP, _, _ := procSelectObject.Call(hdc, pen)
+		rad := pillScale(11)
+		procRoundRect.Call(hdc, 0, 0, uintptr(sz), uintptr(sz), uintptr(rad*2), uintptr(rad*2))
+		procSelectObject.Call(hdc, oldB)
+		procSelectObject.Call(hdc, oldP)
 		procDeleteObject.Call(brush)
+		procDeleteObject.Call(pen)
 
-		procSetBkMode.Call(hdc, transparentBk)
-		procSetTextColor.Call(hdc, 0x00FFFFFF) // White text
-		fontName, _ := syscall.UTF16PtrFromString("Microsoft YaHei UI")
-		fh := -pillScale(13)
-		hFont, _, _ := procCreateFontW.Call(uintptr(uint32(fh)), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(fontName)))
-		var oldFont uintptr
-		if hFont != 0 {
-			oldFont, _, _ = procSelectObject.Call(hdc, hFont)
-		}
-		label, _ := syscall.UTF16FromString("+ 知识库")
-		rc := rect{0, 0, pillScale(82), pillScale(28)}
-		procDrawTextW.Call(hdc, uintptr(unsafe.Pointer(&label[0])), uintptr(len(label)-1), uintptr(unsafe.Pointer(&rc)), dtCenter|dtVCenter|dtSingleLine)
-		if hFont != 0 {
-			procSelectObject.Call(hdc, oldFont)
-			procDeleteObject.Call(hFont)
+		if icoPath := assets.EnsureIconICOFile(); icoPath != "" {
+			p, _ := syscall.UTF16PtrFromString(icoPath)
+			icoSz := pillScale(24)
+			if hIco, _, _ := procLoadImageW.Call(0, uintptr(unsafe.Pointer(p)), 1, uintptr(icoSz), uintptr(icoSz), 0x0010); hIco != 0 {
+				off := (sz - icoSz) / 2
+				procDrawIconEx.Call(hdc, uintptr(off), uintptr(off), hIco, uintptr(icoSz), uintptr(icoSz), 0, 0, 0x0003)
+				procDestroyIcon.Call(hIco)
+			}
 		}
 		procEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
 		return 0
