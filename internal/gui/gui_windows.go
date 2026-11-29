@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	"clipkb/internal/assets"
 	"clipkb/internal/config"
 	"clipkb/internal/server"
 )
@@ -38,6 +39,7 @@ var (
 	procGetWindowTextLength = user32.NewProc("GetWindowTextLengthW")
 	procGetWindowTextW      = user32.NewProc("GetWindowTextW")
 	procMessageBoxW         = user32.NewProc("MessageBoxW")
+	procLoadImageW          = user32.NewProc("LoadImageW")
 	procCreateFontW         = gdi32.NewProc("CreateFontW")
 	procGetModuleHandleW    = kernel32.NewProc("GetModuleHandleW")
 )
@@ -210,6 +212,13 @@ func RunMainWindow(ctx context.Context, ctrl *AppController) {
 	}
 
 	winUI.hwnd = hwnd
+	if icoPath := assets.EnsureIconICOFile(); icoPath != "" {
+		p, _ := syscall.UTF16PtrFromString(icoPath)
+		if hIco, _, _ := procLoadImageW.Call(0, uintptr(unsafe.Pointer(p)), 1, 0, 0, 0x0010|0x0040); hIco != 0 {
+			procSendMessageW.Call(hwnd, 0x0080, 0, hIco) // WM_SETICON ICON_SMALL
+			procSendMessageW.Call(hwnd, 0x0080, 1, hIco) // WM_SETICON ICON_BIG
+		}
+	}
 	fontName, _ := syscall.UTF16PtrFromString("Microsoft YaHei UI")
 	winUI.font, _, _ = procCreateFontW.Call(
 		uintptr(uint32(0xFFFFFFF1)), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0,

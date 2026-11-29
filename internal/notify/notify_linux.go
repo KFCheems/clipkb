@@ -5,6 +5,8 @@ package notify
 import (
 	"os/exec"
 	"strings"
+
+	"clipkb/internal/assets"
 )
 
 // Send dispatches a native Linux desktop notification (KDE Plasma / GNOME / Dunst via libnotify).
@@ -18,6 +20,7 @@ func Send(title, body string) {
 		_ = exec.Command("notify-send",
 			"--app-name=ClipKB",
 			"--expire-time=2800",
+			"--icon="+assets.EnsureIconPNGFile(),
 			title,
 			body,
 		).Run()

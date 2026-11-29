@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	"clipkb/internal/assets"
 	"clipkb/internal/notify"
 )
 
@@ -28,6 +29,7 @@ var (
 	procTranslateMessage    = user32.NewProc("TranslateMessage")
 	procDispatchMessageW    = user32.NewProc("DispatchMessageW")
 	procLoadIconW           = user32.NewProc("LoadIconW")
+	procLoadImageW          = user32.NewProc("LoadImageW")
 	procCreatePopupMenu     = user32.NewProc("CreatePopupMenu")
 	procAppendMenuW         = user32.NewProc("AppendMenuW")
 	procTrackPopupMenu      = user32.NewProc("TrackPopupMenu")
@@ -160,7 +162,14 @@ func Start(ctx context.Context, cb Callbacks) {
 		return
 	}
 
-	hIcon, _, _ := procLoadIconW.Call(0, idiApplication)
+	var hIcon uintptr
+	if icoPath := assets.EnsureIconICOFile(); icoPath != "" {
+		p, _ := syscall.UTF16PtrFromString(icoPath)
+		hIcon, _, _ = procLoadImageW.Call(0, uintptr(unsafe.Pointer(p)), 1, 0, 0, 0x0010|0x0040)
+	}
+	if hIcon == 0 {
+		hIcon, _, _ = procLoadIconW.Call(0, idiApplication)
+	}
 	nid := notifyIconDataW{
 		CbSize:           uint32(unsafe.Sizeof(notifyIconDataW{})),
 		Hwnd:             hwnd,

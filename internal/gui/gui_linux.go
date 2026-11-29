@@ -397,6 +397,7 @@ func RunMainWindow(ctx context.Context, ctrl *AppController) {
 	gtkCtrl = ctrl
 	C.init_clipkb_ui()
 	registerLinuxPillHooks()
+	setupLinuxIconAndTray(C.ui.window)
 	loadSettingsIntoGTK()
 	refreshHomeGTK("", "")
 
