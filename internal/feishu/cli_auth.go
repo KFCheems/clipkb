@@ -82,15 +82,20 @@ func RunCLIAutoConnect(ctx context.Context, onStatus func(string)) (*CLIAuthResu
 		return nil, err
 	}
 
-	// Check if already authenticated
-	if isCLIAuthed(ctx, bin) {
+	st, _ := GetCLIAuthStatus(ctx)
+
+	// Already fully authenticated (both bot & user)
+	if st != nil && st.BotReady && st.UserReady {
 		res := readLocalCLIConfig()
-		res.Summary = "检测到飞书 CLI 已登录授权，已自动接入 ClipKB！"
+		if res.AppID == "" {
+			res.AppID = st.AppID
+		}
+		res.Summary = fmt.Sprintf("检测到飞书 CLI 已完成应用(%s)与个人账号授权，已自动接入！", res.AppID)
 		return res, nil
 	}
 
-	// Step 1: Ensure app config exists; if not, run `lark-cli config init --new`
-	if !hasLocalCLIConfig() {
+	// Step 1: Only run `config init --new` if bot/app isn't ready yet
+	if st == nil || (!st.BotReady && st.AppID == "") {
 		if onStatus != nil {
 			onStatus("正在初始化飞书应用，请在弹出的浏览器中点击同意...")
 		}
@@ -99,29 +104,79 @@ func RunCLIAutoConnect(ctx context.Context, onStatus func(string)) (*CLIAuthResu
 		}
 	}
 
-	// Step 2: Run `lark-cli auth login --recommend`
-	if onStatus != nil {
-		onStatus("正在请求飞书 OAuth 授权，请在弹出的浏览器中点击同意...")
-	}
-	if err := runInteractiveAuthCmd(ctx, bin, []string{"auth", "login", "--recommend"}, onStatus); err != nil {
-		return nil, fmt.Errorf("飞书 OAuth 授权未完成: %w", err)
+	// Step 2: Run `lark-cli auth login --recommend` if user OAuth is missing
+	if st == nil || !st.UserReady {
+		if onStatus != nil {
+			onStatus("正在请求飞书个人 OAuth 授权，请在弹出的浏览器中点击同意...")
+		}
+		if err := runInteractiveAuthCmd(ctx, bin, []string{"auth", "login", "--recommend"}, onStatus); err != nil {
+			return nil, fmt.Errorf("飞书 OAuth 授权未完成: %w", err)
+		}
 	}
 
+	stAfter, _ := GetCLIAuthStatus(ctx)
 	res := readLocalCLIConfig()
-	res.Summary = "飞书 CLI 自动化授权成功！已启用个人身份同步飞书文档/知识库。"
+	if res.AppID == "" && stAfter != nil {
+		res.AppID = stAfter.AppID
+	}
+	res.Summary = fmt.Sprintf("飞书 CLI 自动化授权成功（AppID: %s）！已启用个人身份同步飞书文档/知识库。", res.AppID)
 	return res, nil
 }
 
-func isCLIAuthed(ctx context.Context, bin string) bool {
-	cCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+// CLIStatus represents parsed JSON output from `lark-cli auth status`.
+type CLIStatus struct {
+	AppID        string
+	BotReady     bool
+	UserReady    bool
+	BotMessage   string
+	UserMessage  string
+}
+
+// GetCLIAuthStatus executes `lark-cli auth status` and parses bot + user identity readiness.
+func GetCLIAuthStatus(ctx context.Context) (*CLIStatus, error) {
+	bin, err := FindLarkCLI()
+	if err != nil {
+		return nil, err
+	}
+	cCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(cCtx, bin, "auth", "status")
 	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return false
+	if err != nil && len(out) == 0 {
+		return nil, fmt.Errorf("执行 lark-cli auth status 失败: %w", err)
 	}
-	s := strings.ToLower(string(out))
-	return strings.Contains(s, "authenticated") || strings.Contains(s, "valid") || strings.Contains(s, "logged in") || strings.Contains(s, "已登录")
+	raw := strings.TrimSpace(string(out))
+	var parsed struct {
+		AppID      string `json:"appId"`
+		Identities struct {
+			Bot struct {
+				Status    string `json:"status"`
+				Available bool   `json:"available"`
+				Message   string `json:"message"`
+			} `json:"bot"`
+			User struct {
+				Status    string `json:"status"`
+				Available bool   `json:"available"`
+				Message   string `json:"message"`
+			} `json:"user"`
+		} `json:"identities"`
+	}
+	if start := strings.Index(raw, "{"); start >= 0 {
+		if end := strings.LastIndex(raw, "}"); end > start {
+			if jErr := json.Unmarshal([]byte(raw[start:end+1]), &parsed); jErr == nil {
+				return &CLIStatus{
+					AppID:       parsed.AppID,
+					BotReady:    parsed.Identities.Bot.Available || strings.EqualFold(parsed.Identities.Bot.Status, "ready"),
+					UserReady:   parsed.Identities.User.Available || strings.EqualFold(parsed.Identities.User.Status, "ready"),
+					BotMessage:  parsed.Identities.Bot.Message,
+					UserMessage: parsed.Identities.User.Message,
+				}, nil
+			}
+		}
+	}
+	lower := strings.ToLower(raw)
+	ready := strings.Contains(lower, "ready") || strings.Contains(lower, "authenticated") || strings.Contains(lower, "logged in")
+	return &CLIStatus{BotReady: ready, UserReady: ready}, nil
 }
 
 func runInteractiveAuthCmd(ctx context.Context, bin string, args []string, onStatus func(string)) error {

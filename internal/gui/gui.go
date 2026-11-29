@@ -264,8 +264,19 @@ func (c *AppController) TestAI(aiCfg config.AIConfig) (string, error) {
 // TestFeishu verifies Feishu self-built app credentials or webhook presence.
 func (c *AppController) TestFeishu(fsCfg config.FeishuConfig) (string, error) {
 	cli := feishu.NewClient(fsCfg)
+	// Support CLI-authorized mode cleanly without requiring manual App Secret entry!
+	if fsCfg.UseCLI || (!cli.AppEnabled() && !cli.WebhookEnabled()) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if st, err := feishu.GetCLIAuthStatus(ctx); err == nil && (st.BotReady || st.UserReady) {
+			if st.UserReady {
+				return fmt.Sprintf("飞书 CLI 已完全就绪（AppID: %s，机器人与个人账号均已授权），可直接同步云文档/知识库！", st.AppID), nil
+			}
+			return fmt.Sprintf("飞书 CLI 应用已就绪（AppID: %s，机器人已授权；个人账号尚未登录，可再点一次「🚀 一键授权」补全个人知识库权限）。", st.AppID), nil
+		}
+	}
 	if !cli.AppEnabled() && !cli.WebhookEnabled() {
-		return "", fmt.Errorf("请先填写 App ID / App Secret 或群机器人 Webhook URL")
+		return "", fmt.Errorf("请先点击「🚀 一键授权」完成飞书接入，或手动填写 App ID / App Secret")
 	}
 	if cli.AppEnabled() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
