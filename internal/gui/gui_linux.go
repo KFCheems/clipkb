@@ -21,7 +21,6 @@ typedef struct {
 	// Settings widgets
 	GtkWidget *vault_entry;
 	GtkWidget *inbox_entry;
-	GtkWidget *cats_entry;
 	GtkWidget *moc_check;
 
 	GtkWidget *cap_check;
@@ -198,9 +197,8 @@ static void init_clipkb_ui() {
 	add_form_row(obsGrid, 0, "仓库目录:", vaultRow);
 
 	ui.inbox_entry = add_form_row(obsGrid, 1, "Inbox 目录:", gtk_entry_new());
-	ui.cats_entry = add_form_row(obsGrid, 2, "归档分类(逗号分隔):", gtk_entry_new());
 	ui.moc_check = gtk_check_button_new_with_label("归档后自动更新各分类 _Index.md (MOC)");
-	gtk_grid_attach(GTK_GRID(obsGrid), ui.moc_check, 1, 3, 1, 1);
+	gtk_grid_attach(GTK_GRID(obsGrid), ui.moc_check, 1, 2, 1, 1);
 	gtk_box_pack_start(GTK_BOX(setBox), obsFrame, FALSE, FALSE, 0);
 
 	// Capture Group
@@ -504,7 +502,6 @@ func loadSettingsIntoGTK() {
 	c := gtkCtrl.GetConfig()
 	setEntry(C.ui.vault_entry, c.Obsidian.VaultPath)
 	setEntry(C.ui.inbox_entry, c.Obsidian.InboxFolder)
-	setEntry(C.ui.cats_entry, strings.Join(c.Obsidian.Categories, ", "))
 	if c.Obsidian.UpdateMOC {
 		C.set_check(C.ui.moc_check, 1)
 	} else {
@@ -579,15 +576,6 @@ func collectGTKConfig() *config.Config {
 	if aiMins <= 0 {
 		aiMins = 10
 	}
-	var cats []string
-	for _, s := range strings.FieldsFunc(getEntry(C.ui.cats_entry), func(r rune) bool { return r == ',' || r == '，' }) {
-		if s = strings.TrimSpace(s); s != "" {
-			cats = append(cats, s)
-		}
-	}
-	if len(cats) == 0 {
-		cats = base.Obsidian.Categories
-	}
 
 	mode := "both"
 	if cm := C.get_combo_id(C.ui.cap_mode); cm != nil {
@@ -600,7 +588,6 @@ func collectGTKConfig() *config.Config {
 
 	base.Obsidian.VaultPath = getEntry(C.ui.vault_entry)
 	base.Obsidian.InboxFolder = getEntry(C.ui.inbox_entry)
-	base.Obsidian.Categories = cats
 	base.Obsidian.UpdateMOC = C.get_check(C.ui.moc_check) != 0
 
 	base.Capture.Enabled = C.get_check(C.ui.cap_check) != 0

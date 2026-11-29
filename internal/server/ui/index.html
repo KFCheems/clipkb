@@ -202,10 +202,6 @@
             <span class="lbl">收件箱文件夹名</span>
             <input id="cfg_inbox_folder" type="text" placeholder="00-Inbox" />
           </label>
-          <label class="field">
-            <span class="lbl">AI 归档分类目录（英文逗号分隔）</span>
-            <input id="cfg_categories" type="text" placeholder="01-Tech, 02-Work, 03-Reading, 04-Life, 05-Ideas, 99-Archive" />
-          </label>
           <div class="switch-row">
             <span>归档时自动生成/更新各分类 <code>_Index.md</code> (MOC)</span>
             <input id="cfg_update_moc" type="checkbox" />
@@ -382,7 +378,6 @@
       currentConfig = c;
       document.getElementById('cfg_vault_path').value = c.obsidian.vault_path || '';
       document.getElementById('cfg_inbox_folder').value = c.obsidian.inbox_folder || '00-Inbox';
-      document.getElementById('cfg_categories').value = (c.obsidian.categories || []).join(', ');
       document.getElementById('cfg_update_moc').checked = !!c.obsidian.update_moc;
 
       document.getElementById('cfg_capture_enabled').checked = !!c.capture.enabled;
@@ -410,14 +405,11 @@
 
     function collectConfigFromForm() {
       const base = currentConfig || { server: { listen_addr: '127.0.0.1:18765' }, capture: {}, ai: {}, feishu: {}, obsidian: {} };
-      const cats = document.getElementById('cfg_categories').value
-        .split(/[,，]/).map(s => s.trim()).filter(Boolean);
       return {
         server: base.server,
         obsidian: {
           vault_path: document.getElementById('cfg_vault_path').value.trim(),
           inbox_folder: document.getElementById('cfg_inbox_folder').value.trim() || '00-Inbox',
-          categories: cats.length ? cats : ['01-Tech', '02-Work', '03-Reading', '04-Life', '05-Ideas', '99-Archive'],
           update_moc: document.getElementById('cfg_update_moc').checked
         },
         capture: {

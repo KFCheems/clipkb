@@ -144,7 +144,6 @@ type winControls struct {
 
 	vaultEdit   uintptr
 	inboxEdit   uintptr
-	catsEdit    uintptr
 	mocCheck    uintptr
 	capCheck    uintptr
 	hotkeyEdit  uintptr
@@ -360,7 +359,6 @@ func buildWinControls(hwnd, hInst uintptr) {
 	winUI.vaultEdit = addSetRow(82, "Obsidian 仓库目录:", false, 560)
 	addSet(makeCtrl(hwnd, hInst, "BUTTON", "📁 浏览", bsPushButton, 0, 740, 82, 106, 26, idBtnPick))
 	winUI.inboxEdit = addSetRow(116, "Inbox 文件夹:", false, 240)
-	winUI.catsEdit = addSetRow(150, "AI 归档分类:", false, 676)
 	winUI.mocCheck = addSet(makeCtrl(hwnd, hInst, "BUTTON", "归档后自动维护 _Index.md (MOC)", bsAutoCheckBox, 0, 170, 184, 300, 24, 0))
 	winUI.capCheck = addSet(makeCtrl(hwnd, hInst, "BUTTON", "启用鼠标划词悬浮按钮", bsAutoCheckBox, 0, 490, 184, 220, 24, 0))
 	winUI.hotkeyEdit = addSetRow(216, "全局快捷键:", false, 240)
@@ -465,7 +463,6 @@ func loadSettingsWin() {
 	c := winCtrl.GetConfig()
 	setText(winUI.vaultEdit, c.Obsidian.VaultPath)
 	setText(winUI.inboxEdit, c.Obsidian.InboxFolder)
-	setText(winUI.catsEdit, strings.Join(c.Obsidian.Categories, ", "))
 	setCheck(winUI.mocCheck, c.Obsidian.UpdateMOC)
 	setCheck(winUI.capCheck, c.Capture.Enabled)
 	setText(winUI.hotkeyEdit, c.Capture.Hotkey)
@@ -490,18 +487,8 @@ func loadSettingsWin() {
 
 func collectWinConfig() *config.Config {
 	base := winCtrl.GetConfig()
-	var cats []string
-	for _, s := range strings.FieldsFunc(getText(winUI.catsEdit), func(r rune) bool { return r == ',' || r == '，' }) {
-		if s = strings.TrimSpace(s); s != "" {
-			cats = append(cats, s)
-		}
-	}
-	if len(cats) == 0 {
-		cats = base.Obsidian.Categories
-	}
 	base.Obsidian.VaultPath = getText(winUI.vaultEdit)
 	base.Obsidian.InboxFolder = getText(winUI.inboxEdit)
-	base.Obsidian.Categories = cats
 	base.Obsidian.UpdateMOC = getCheck(winUI.mocCheck)
 	base.Capture.Enabled = getCheck(winUI.capCheck)
 	if hk := getText(winUI.hotkeyEdit); hk != "" {

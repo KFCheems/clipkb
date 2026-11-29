@@ -11,7 +11,6 @@ typedef struct {
 
 	GtkWidget *vault_entry;
 	GtkWidget *inbox_entry;
-	GtkWidget *cats_entry;
 	GtkWidget *moc_check;
 
 	GtkWidget *cap_check;
