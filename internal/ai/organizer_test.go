@@ -50,11 +50,15 @@ func TestOrganizerWithMockLLM(t *testing.T) {
 		t.Fatalf("expected 1 organized, 0 errs; got count=%d errs=%v", count, errs)
 	}
 
-	all, err := vault.ListNotes()
-	if err != nil || len(all) != 1 {
-		t.Fatalf("expected 1 note, got %d", len(all))
+	orgNotes, err := vault.ListOrganized()
+	if err != nil || len(orgNotes) != 1 {
+		t.Fatalf("expected 1 organized note, got %d", len(orgNotes))
 	}
-	if all[0].Title != "Go 交叉编译指南" || all[0].Category != "01-Tech" {
-		t.Fatalf("unexpected organized result: %+v", all[0])
+	if orgNotes[0].Title != "Go 交叉编译指南" || orgNotes[0].Category != "01-Tech" {
+		t.Fatalf("unexpected organized result: %+v", orgNotes[0])
+	}
+	pending, _ := vault.ListInbox()
+	if len(pending) != 0 {
+		t.Fatalf("expected 0 pending inbox notes, got %d", len(pending))
 	}
 }

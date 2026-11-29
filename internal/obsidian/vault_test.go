@@ -51,9 +51,18 @@ func TestVaultInboxOrganizeAndSearch(t *testing.T) {
 		t.Fatalf("unexpected organized note: %+v", org)
 	}
 
-	// Verify old inbox file removed and MOC generated
-	if _, err := os.Stat(note.AbsPath); !os.IsNotExist(err) {
-		t.Fatalf("expected old inbox file to be removed")
+	// Verify original inbox file is PRESERVED verbatim and marked status=processed
+	rawInbox, err := os.ReadFile(note.AbsPath)
+	if err != nil {
+		t.Fatalf("expected original inbox file to be preserved: %v", err)
+	}
+	if !strings.Contains(string(rawInbox), "status: processed") || !strings.Contains(string(rawInbox), "archived_to:") {
+		t.Fatalf("expected original inbox file to be marked processed with archived_to, got:\n%s", string(rawInbox))
+	}
+	// Pending inbox should now be empty
+	pendingInbox, err := vault.ListInbox()
+	if err != nil || len(pendingInbox) != 0 {
+		t.Fatalf("expected 0 pending inbox notes after organizing, got %d (err=%v)", len(pendingInbox), err)
 	}
 	mocBytes, err := os.ReadFile(filepath.Join(dir, "01-Tech", "_Index.md"))
 	if err != nil || !strings.Contains(string(mocBytes), "[[Tailscale P2P 连接排查方法]]") {
@@ -62,7 +71,7 @@ func TestVaultInboxOrganizeAndSearch(t *testing.T) {
 
 	// Verify re-reading from disk preserves frontmatter & summary
 	all, err := vault.ListNotes()
-	if err != nil || len(all) != 1 {
+	if err != nil || len(all) != 2 {
 		t.Fatalf("expected 1 total note, got %d (err=%v)", len(all), err)
 	}
 	// Verify DiscoverCategories & ListOrganized strictly exclude Inbox
@@ -77,7 +86,7 @@ func TestVaultInboxOrganizeAndSearch(t *testing.T) {
 	if len(cats) != 1 || cats[0] != "01-Tech" {
 		t.Fatalf("DiscoverCategories should exclude Inbox and return [01-Tech], got %+v", cats)
 	}
-	if all[0].Summary != "记录 Tailscale P2P 故障恢复思路。" {
+	if orgOnly[0].Summary != "记录 Tailscale P2P 故障恢复思路。" {
 		t.Fatalf("summary mismatch: %q", all[0].Summary)
 	}
 }

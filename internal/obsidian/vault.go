@@ -19,7 +19,8 @@ type Note struct {
 	Title          string    `json:"title"`
 	Content        string    `json:"content"`
 	Summary        string    `json:"summary,omitempty"`
-	Status         string    `json:"status"` // "inbox" or "organized"
+	Status         string    `json:"status"` // "inbox", "processed", or "organized"
+	ArchivedTo     string    `json:"archived_to,omitempty"`
 	Category       string    `json:"category"`
 	Tags           []string  `json:"tags"`
 	Related        []string  `json:"related,omitempty"`
@@ -157,9 +158,13 @@ func (v *Vault) ListInbox() ([]*Note, error) {
 	if err != nil {
 		return nil, err
 	}
+	inboxPrefix := filepath.ToSlash(v.InboxFolder) + "/"
 	var inbox []*Note
 	for _, n := range all {
-		if n.Status == "inbox" || strings.HasPrefix(n.RelPath, filepath.ToSlash(v.InboxFolder)+"/") {
+		if n.Status == "processed" {
+			continue
+		}
+		if n.Status == "inbox" || strings.HasPrefix(n.RelPath, inboxPrefix) {
 			inbox = append(inbox, n)
 		}
 	}
@@ -281,13 +286,20 @@ func (v *Vault) OrganizeNote(note *Note, res OrganizeResult) (*Note, error) {
 	if err := os.WriteFile(targetAbs, []byte(renderMarkdown(&updated, true)), 0o644); err != nil {
 		return nil, fmt.Errorf("write organized note: %w", err)
 	}
-	if note.AbsPath != "" && note.AbsPath != targetAbs {
-		_ = os.Remove(note.AbsPath)
-	}
 
 	rel, _ := filepath.Rel(v.Root, targetAbs)
 	updated.RelPath = filepath.ToSlash(rel)
 	updated.AbsPath = targetAbs
+
+	// Preserve original raw Inbox note verbatim, marking it status=processed + archived_to
+	if note.AbsPath != "" && note.AbsPath != targetAbs {
+		origCopy := *note
+		origCopy.Status = "processed"
+		origCopy.ArchivedTo = updated.RelPath
+		origCopy.Tags = uniqueStrings(append(origCopy.Tags, "processed"))
+		origCopy.UpdatedAt = time.Now()
+		_ = os.WriteFile(note.AbsPath, []byte(renderMarkdown(&origCopy, false)), 0o644)
+	}
 
 	if v.UpdateMOC {
 		_ = v.refreshCategoryMOC(category)
@@ -364,6 +376,9 @@ func renderMarkdown(n *Note, organized bool) string {
 	}
 	if n.FeishuDocID != "" {
 		sb.WriteString(fmt.Sprintf("feishu_doc_id: %s\n", yamlEscape(n.FeishuDocID)))
+	}
+	if n.ArchivedTo != "" {
+		sb.WriteString(fmt.Sprintf("archived_to: %s\n", yamlEscape(n.ArchivedTo)))
 	}
 	if len(n.Tags) > 0 {
 		sb.WriteString("tags:\n")
@@ -501,6 +516,8 @@ func parseFrontmatter(fm string, note *Note) {
 			note.FeishuWikiNode = val
 		case "feishu_doc_id":
 			note.FeishuDocID = val
+		case "archived_to":
+			note.ArchivedTo = val
 		case "created":
 			if t, err := time.Parse(time.RFC3339, val); err == nil {
 				note.CreatedAt = t
