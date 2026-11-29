@@ -43,6 +43,12 @@ typedef struct {
 	GtkWidget *fs_bitable_tbl;
 	GtkWidget *fs_webhook;
 	GtkWidget *fs_autosync;
+
+	GtkWidget *dav_check;
+	GtkWidget *dav_url;
+	GtkWidget *dav_user;
+	GtkWidget *dav_pass;
+	GtkWidget *dav_autosync;
 } ClipKBUI;
 
 extern ClipKBUI ui;
@@ -95,7 +101,7 @@ static void init_clipkb_ui() {
 	g_signal_connect(btnOrg, "clicked", G_CALLBACK(on_btn_clicked), (gpointer)3);
 	gtk_box_pack_end(GTK_BOX(topBar), btnOrg, FALSE, FALSE, 0);
 
-	GtkWidget *btnSync = gtk_button_new_with_label("☁️ 同步飞书");
+	GtkWidget *btnSync = gtk_button_new_with_label("☁️ 同步云端");
 	g_signal_connect(btnSync, "clicked", G_CALLBACK(on_btn_clicked), (gpointer)4);
 	gtk_box_pack_end(GTK_BOX(topBar), btnSync, FALSE, FALSE, 0);
 
@@ -278,6 +284,32 @@ static void init_clipkb_ui() {
 	ui.fs_autosync = gtk_check_button_new_with_label("新收录或 AI 归档后自动同步到飞书");
 	gtk_grid_attach(GTK_GRID(fsGrid), ui.fs_autosync, 1, 7, 1, 1);
 	gtk_box_pack_start(GTK_BOX(setBox), fsFrame, FALSE, FALSE, 0);
+
+
+	// WebDAV Cloud Sync Group
+	GtkWidget *davFrame = gtk_frame_new("🌐 WebDAV 云同步（坚果云 / Alist / Nextcloud / NAS，自动忽略 Inbox）");
+	GtkWidget *davGrid = gtk_grid_new();
+	gtk_grid_set_row_spacing(GTK_GRID(davGrid), 6);
+	gtk_grid_set_column_spacing(GTK_GRID(davGrid), 8);
+	gtk_container_set_border_width(GTK_CONTAINER(davGrid), 8);
+	gtk_container_add(GTK_CONTAINER(davFrame), davGrid);
+
+	GtkWidget *davTop = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	ui.dav_check = gtk_check_button_new_with_label("启用 WebDAV 云同步（仅上传正式分类目录，不上传 Inbox）");
+	gtk_box_pack_start(GTK_BOX(davTop), ui.dav_check, TRUE, TRUE, 0);
+	GtkWidget *bTestDAV = gtk_button_new_with_label("🧪 测试 WebDAV");
+	g_signal_connect(bTestDAV, "clicked", G_CALLBACK(on_btn_clicked), (gpointer)14);
+	gtk_box_pack_end(GTK_BOX(davTop), bTestDAV, FALSE, FALSE, 0);
+	gtk_grid_attach(GTK_GRID(davGrid), davTop, 0, 0, 2, 1);
+
+	ui.dav_url = add_form_row(davGrid, 1, "WebDAV 地址:", gtk_entry_new());
+	gtk_entry_set_placeholder_text(GTK_ENTRY(ui.dav_url), "如 https://dav.jianguoyun.com/dav/ObsidianKB");
+	ui.dav_user = add_form_row(davGrid, 2, "用户名 / 邮箱:", gtk_entry_new());
+	ui.dav_pass = add_form_row(davGrid, 3, "应用密码:", gtk_entry_new());
+	gtk_entry_set_visibility(GTK_ENTRY(ui.dav_pass), FALSE);
+	ui.dav_autosync = gtk_check_button_new_with_label("AI 整理归档后自动上传到 WebDAV");
+	gtk_grid_attach(GTK_GRID(davGrid), ui.dav_autosync, 1, 4, 1, 1);
+	gtk_box_pack_start(GTK_BOX(setBox), davFrame, FALSE, FALSE, 0);
 
 	// Save button
 	GtkWidget *btnSave = gtk_button_new_with_label("💾 保存配置并立即生效（实时热重载，无需重启）");
@@ -522,6 +554,19 @@ func loadSettingsIntoGTK() {
 	} else {
 		C.set_check(C.ui.fs_autosync, 0)
 	}
+	if c.WebDAV.Enabled {
+		C.set_check(C.ui.dav_check, 1)
+	} else {
+		C.set_check(C.ui.dav_check, 0)
+	}
+	setEntry(C.ui.dav_url, c.WebDAV.URL)
+	setEntry(C.ui.dav_user, c.WebDAV.Username)
+	setEntry(C.ui.dav_pass, c.WebDAV.Password)
+	if c.WebDAV.AutoSync {
+		C.set_check(C.ui.dav_autosync, 1)
+	} else {
+		C.set_check(C.ui.dav_autosync, 0)
+	}
 }
 
 func collectGTKConfig() *config.Config {
@@ -577,6 +622,11 @@ func collectGTKConfig() *config.Config {
 	base.Feishu.BitableTableID = getEntry(C.ui.fs_bitable_tbl)
 	base.Feishu.WebhookURL = getEntry(C.ui.fs_webhook)
 	base.Feishu.AutoSync = C.get_check(C.ui.fs_autosync) != 0
+	base.WebDAV.Enabled = C.get_check(C.ui.dav_check) != 0
+	base.WebDAV.URL = getEntry(C.ui.dav_url)
+	base.WebDAV.Username = getEntry(C.ui.dav_user)
+	base.WebDAV.Password = getEntry(C.ui.dav_pass)
+	base.WebDAV.AutoSync = C.get_check(C.ui.dav_autosync) != 0
 	return base
 }
 
@@ -684,6 +734,21 @@ func goOnAction(actionID C.int) {
 					showDialog("飞书验证失败", err.Error(), true)
 				} else {
 					showDialog("飞书验证通过", msg, false)
+				}
+			})
+		}()
+
+	case 14: // Test WebDAV
+		cfg := collectGTKConfig()
+		setLabel(C.ui.status_label, "🧪 正在测试 WebDAV 连接...")
+		go func() {
+			msg, err := gtkCtrl.TestWebDAV(cfg.WebDAV)
+			runOnGTK(func() {
+				setLabel(C.ui.status_label, gtkCtrl.StatsText())
+				if err != nil {
+					showDialog("WebDAV 连接失败", err.Error(), true)
+				} else {
+					showDialog("WebDAV 测试通过", msg, false)
 				}
 			})
 		}()

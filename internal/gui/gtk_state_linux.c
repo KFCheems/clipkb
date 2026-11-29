@@ -33,6 +33,12 @@ typedef struct {
 	GtkWidget *fs_bitable_tbl;
 	GtkWidget *fs_webhook;
 	GtkWidget *fs_autosync;
+
+	GtkWidget *dav_check;
+	GtkWidget *dav_url;
+	GtkWidget *dav_user;
+	GtkWidget *dav_pass;
+	GtkWidget *dav_autosync;
 } ClipKBUI;
 
 ClipKBUI ui;

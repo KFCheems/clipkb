@@ -14,6 +14,7 @@ type Config struct {
 	Capture  CaptureConfig  `json:"capture"`
 	AI       AIConfig       `json:"ai"`
 	Feishu   FeishuConfig   `json:"feishu"`
+	WebDAV   WebDAVConfig   `json:"webdav"`
 }
 
 type ServerConfig struct {
@@ -65,6 +66,15 @@ type FeishuConfig struct {
 	BitableAppToken string `json:"bitable_app_token"`
 	BitableTableID  string `json:"bitable_table_id"`
 	AutoSync        bool   `json:"auto_sync"`
+}
+
+
+type WebDAVConfig struct {
+	Enabled  bool   `json:"enabled"`
+	URL      string `json:"url"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+	AutoSync bool   `json:"auto_sync"`
 }
 
 // DefaultConfig returns a ready-to-customize default configuration.

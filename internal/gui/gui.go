@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"clipkb/internal/cloud"
 	"clipkb/internal/config"
 	"clipkb/internal/feishu"
 	"clipkb/internal/obsidian"
@@ -51,8 +52,12 @@ func (c *AppController) StatsText() string {
 	if cfg.Capture.Enabled {
 		capState = "运行中"
 	}
-	return fmt.Sprintf("总笔记: %d  |  待整理 Inbox: %d  |  划词监听: %s  |  AI: %s  |  飞书: %s",
-		total, inbox, capState, aiState, fsState)
+	davState := "未启用"
+	if cfg.WebDAV.Enabled && strings.TrimSpace(cfg.WebDAV.URL) != "" {
+		davState = "已启用"
+	}
+	return fmt.Sprintf("总笔记: %d  |  待整理 Inbox: %d  |  划词: %s  |  AI: %s  |  飞书: %s  |  WebDAV: %s",
+		total, inbox, capState, aiState, fsState, davState)
 }
 
 // Search performs full-text / tag / category search across the Obsidian vault.
@@ -108,6 +113,9 @@ func (c *AppController) OrganizeInbox() (int, []error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	return org.OrganizeInbox(ctx, vault, func(n *obsidian.Note) {
+		if cfg.WebDAV.Enabled && cfg.WebDAV.AutoSync {
+			_ = cloud.NewWebDAVClient(cfg.WebDAV).UploadNote(ctx, vault, n)
+		}
 		if fsCli != nil && cfg.Feishu.AutoSync {
 			if fsCli.BitableEnabled() {
 				if recID, err := fsCli.SyncNoteToBitable(ctx, n); err == nil && recID != "" {
@@ -121,37 +129,61 @@ func (c *AppController) OrganizeInbox() (int, []error) {
 	})
 }
 
-// SyncFeishu pushes notes to Feishu Bitable or Webhook.
+// SyncFeishu syncs organized category folders (strictly ignoring Inbox) to Feishu and/or WebDAV.
 func (c *AppController) SyncFeishu() (int, error) {
-	_, vault, _, fsCli, _ := c.Server.Snapshot()
-	if fsCli == nil || (!fsCli.BitableEnabled() && !fsCli.WebhookEnabled()) {
-		return 0, fmt.Errorf("飞书未配置，请先在「设置」标签页填写飞书参数")
+	cfg, vault, _, fsCli, _ := c.Server.Snapshot()
+	hasFeishu := fsCli != nil && (fsCli.BitableEnabled() || fsCli.WebhookEnabled())
+	davCli := cloud.NewWebDAVClient(cfg.WebDAV)
+	hasWebDAV := davCli.Enabled()
+	if !hasFeishu && !hasWebDAV {
+		return 0, fmt.Errorf("未配置云同步，请在「设置」中填写飞书或 WebDAV 参数")
 	}
-	// Cloud sync strictly ignores Inbox and only uploads organized category folders.
-	notes, err := vault.ListOrganized()
-	if err != nil {
-		return 0, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	synced := 0
-	for _, n := range notes {
-		if fsCli.BitableEnabled() {
-			recID, err := fsCli.SyncNoteToBitable(ctx, n)
-			if err != nil {
-				continue
-			}
-			if recID != "" && recID != n.FeishuRecordID {
-				_ = vault.UpdateFeishuRecordID(n, recID)
-			}
-			synced++
-		} else if fsCli.WebhookEnabled() {
-			if err := fsCli.PushNoteToWebhook(ctx, n); err == nil {
+
+	if hasWebDAV {
+		up, _, errs := davCli.SyncVaultOrganized(ctx, vault)
+		synced += up
+		if len(errs) > 0 && up == 0 && !hasFeishu {
+			return 0, errs[0]
+		}
+	}
+
+	if hasFeishu {
+		notes, err := vault.ListOrganized()
+		if err != nil {
+			return synced, err
+		}
+		for _, n := range notes {
+			if fsCli.BitableEnabled() {
+				recID, err := fsCli.SyncNoteToBitable(ctx, n)
+				if err != nil {
+					continue
+				}
+				if recID != "" && recID != n.FeishuRecordID {
+					_ = vault.UpdateFeishuRecordID(n, recID)
+				}
 				synced++
+			} else if fsCli.WebhookEnabled() {
+				if err := fsCli.PushNoteToWebhook(ctx, n); err == nil {
+					synced++
+				}
 			}
 		}
 	}
 	return synced, nil
+}
+
+// TestWebDAV verifies WebDAV URL & credentials.
+func (c *AppController) TestWebDAV(davCfg config.WebDAVConfig) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cli := cloud.NewWebDAVClient(davCfg)
+	if err := cli.TestConnection(ctx); err != nil {
+		return "", err
+	}
+	return "WebDAV 连接成功！（同步时会自动忽略 Inbox，仅上传正式分类目录）", nil
 }
 
 // GetConfig returns a copy of the active configuration.

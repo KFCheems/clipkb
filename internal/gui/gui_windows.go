@@ -102,6 +102,7 @@ const (
 	idPreOllama = 114
 	idPreLlama  = 115
 	idPreDS     = 116
+	idBtnTestDAV = 117
 )
 
 type point struct{ X, Y int32 }
@@ -159,6 +160,11 @@ type winControls struct {
 	fsBitTblEd  uintptr
 	fsHookEdit  uintptr
 	fsAutoCheck uintptr
+	davCheck    uintptr
+	davURLEdit  uintptr
+	davUserEdit uintptr
+	davPassEdit uintptr
+	davAutoChk  uintptr
 }
 
 var (
@@ -243,7 +249,7 @@ func RunMainWindow(ctx context.Context, ctrl *AppController) {
 		uintptr(unsafe.Pointer(clsName)),
 		uintptr(unsafe.Pointer(title)),
 		wsOverlappedWindow,
-		uintptr(sc(120)), uintptr(sc(70)), uintptr(sc(880)), uintptr(sc(680)),
+		uintptr(sc(120)), uintptr(sc(70)), uintptr(sc(880)), uintptr(sc(760)),
 		0, 0, hInst, 0,
 	)
 	if hwnd == 0 {
@@ -321,7 +327,7 @@ func buildWinControls(hwnd, hInst uintptr) {
 	makeCtrl(hwnd, hInst, "BUTTON", "📚 知识库与检索", bsPushButton, 0, 14, 12, 140, 30, idTabHome)
 	makeCtrl(hwnd, hInst, "BUTTON", "⚙️ 可视化设置", bsPushButton, 0, 162, 12, 130, 30, idTabSet)
 	makeCtrl(hwnd, hInst, "BUTTON", "✨ AI 整理 Inbox", bsPushButton, 0, 520, 12, 130, 30, idBtnOrg)
-	makeCtrl(hwnd, hInst, "BUTTON", "☁️ 同步飞书", bsPushButton, 0, 658, 12, 105, 30, idBtnSync)
+	makeCtrl(hwnd, hInst, "BUTTON", "☁️ 同步云端", bsPushButton, 0, 658, 12, 105, 30, idBtnSync)
 	makeCtrl(hwnd, hInst, "BUTTON", "🔄 刷新", bsPushButton, 0, 771, 12, 75, 30, idBtnRef)
 
 	winUI.statusLbl = makeCtrl(hwnd, hInst, "STATIC", "正在加载...", 0, 0, 14, 48, 830, 22, 0)
@@ -381,7 +387,14 @@ func buildWinControls(hwnd, hInst uintptr) {
 	winUI.fsHookEdit = addSetRow(496, "群机器人 Webhook:", false, 676)
 	winUI.fsAutoCheck = addSet(makeCtrl(hwnd, hInst, "BUTTON", "新收录或 AI 归档后自动同步到飞书", bsAutoCheckBox, 0, 170, 530, 320, 24, 0))
 
-	addSet(makeCtrl(hwnd, hInst, "BUTTON", "💾 保存配置并立即生效（实时热重载，无需重启）", bsPushButton, 0, 170, 572, 420, 36, idBtnSave))
+	winUI.davCheck = addSet(makeCtrl(hwnd, hInst, "BUTTON", "启用 WebDAV 云同步（自动忽略 Inbox，仅传正式目录）", bsAutoCheckBox, 0, 170, 560, 420, 24, 0))
+	addSet(makeCtrl(hwnd, hInst, "BUTTON", "🧪 测试 WebDAV", bsPushButton, 0, 725, 558, 121, 26, idBtnTestDAV))
+	winUI.davURLEdit = addSetRow(590, "WebDAV 地址:", false, 676)
+	winUI.davUserEdit = addSetRow(622, "WebDAV 用户名:", false, 300)
+	addSet(makeCtrl(hwnd, hInst, "STATIC", "应用密码:", 0, 0, 485, 626, 75, 22, 0))
+	winUI.davPassEdit = addSet(makeCtrl(hwnd, hInst, "EDIT", "", esAutoHScroll|esPassword|wsTabStop, wsExClientEdge, 565, 622, 281, 26, 0))
+	winUI.davAutoChk = addSet(makeCtrl(hwnd, hInst, "BUTTON", "AI 归档后自动上传到 WebDAV", bsAutoCheckBox, 0, 170, 654, 300, 22, 0))
+	addSet(makeCtrl(hwnd, hInst, "BUTTON", "💾 保存配置并立即生效（实时热重载，无需重启）", bsPushButton, 0, 170, 684, 420, 34, idBtnSave))
 }
 
 func switchWinTab(home bool) {
@@ -468,6 +481,11 @@ func loadSettingsWin() {
 	setText(winUI.fsBitTblEd, c.Feishu.BitableTableID)
 	setText(winUI.fsHookEdit, c.Feishu.WebhookURL)
 	setCheck(winUI.fsAutoCheck, c.Feishu.AutoSync)
+	setCheck(winUI.davCheck, c.WebDAV.Enabled)
+	setText(winUI.davURLEdit, c.WebDAV.URL)
+	setText(winUI.davUserEdit, c.WebDAV.Username)
+	setText(winUI.davPassEdit, c.WebDAV.Password)
+	setCheck(winUI.davAutoChk, c.WebDAV.AutoSync)
 }
 
 func collectWinConfig() *config.Config {
@@ -501,6 +519,11 @@ func collectWinConfig() *config.Config {
 	base.Feishu.BitableTableID = getText(winUI.fsBitTblEd)
 	base.Feishu.WebhookURL = getText(winUI.fsHookEdit)
 	base.Feishu.AutoSync = getCheck(winUI.fsAutoCheck)
+	base.WebDAV.Enabled = getCheck(winUI.davCheck)
+	base.WebDAV.URL = getText(winUI.davURLEdit)
+	base.WebDAV.Username = getText(winUI.davUserEdit)
+	base.WebDAV.Password = getText(winUI.davPassEdit)
+	base.WebDAV.AutoSync = getCheck(winUI.davAutoChk)
 	_ = strconv.Itoa(0)
 	return base
 }
@@ -608,6 +631,20 @@ func mainWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
 						msgBox("飞书验证失败", err.Error(), true)
 					} else {
 						msgBox("飞书验证通过", m, false)
+					}
+				})
+			}()
+		case idBtnTestDAV:
+			cfg := collectWinConfig()
+			setText(winUI.statusLbl, "🧪 正在测试 WebDAV 连接...")
+			go func() {
+				m, err := winCtrl.TestWebDAV(cfg.WebDAV)
+				postUI(func() {
+					setText(winUI.statusLbl, winCtrl.StatsText())
+					if err != nil {
+						msgBox("WebDAV 连接失败", err.Error(), true)
+					} else {
+						msgBox("WebDAV 测试通过", m, false)
 					}
 				})
 			}()
