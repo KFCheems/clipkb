@@ -388,7 +388,8 @@ func runSyncFeishu(args []string) {
 }
 
 func syncAllToFeishu(ctx context.Context, vault *obsidian.Vault, fsCli *feishu.Client) int {
-	notes, err := vault.ListNotes()
+	// Ignore local Inbox; upload only organized notes in category folders.
+	notes, err := vault.ListOrganized()
 	if err != nil {
 		log.Printf("读取知识库失败: %v", err)
 		return 0

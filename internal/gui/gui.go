@@ -108,9 +108,14 @@ func (c *AppController) OrganizeInbox() (int, []error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	return org.OrganizeInbox(ctx, vault, func(n *obsidian.Note) {
-		if fsCli != nil && fsCli.BitableEnabled() && cfg.Feishu.AutoSync {
-			if recID, err := fsCli.SyncNoteToBitable(ctx, n); err == nil && recID != "" {
-				_ = vault.UpdateFeishuRecordID(n, recID)
+		if fsCli != nil && cfg.Feishu.AutoSync {
+			if fsCli.BitableEnabled() {
+				if recID, err := fsCli.SyncNoteToBitable(ctx, n); err == nil && recID != "" {
+					_ = vault.UpdateFeishuRecordID(n, recID)
+				}
+			}
+			if fsCli.WebhookEnabled() {
+				_ = fsCli.PushNoteToWebhook(ctx, n)
 			}
 		}
 	})
@@ -122,7 +127,8 @@ func (c *AppController) SyncFeishu() (int, error) {
 	if fsCli == nil || (!fsCli.BitableEnabled() && !fsCli.WebhookEnabled()) {
 		return 0, fmt.Errorf("飞书未配置，请先在「设置」标签页填写飞书参数")
 	}
-	notes, err := vault.ListNotes()
+	// Cloud sync strictly ignores Inbox and only uploads organized category folders.
+	notes, err := vault.ListOrganized()
 	if err != nil {
 		return 0, err
 	}
@@ -139,7 +145,7 @@ func (c *AppController) SyncFeishu() (int, error) {
 				_ = vault.UpdateFeishuRecordID(n, recID)
 			}
 			synced++
-		} else if fsCli.WebhookEnabled() && n.Status == "inbox" {
+		} else if fsCli.WebhookEnabled() {
 			if err := fsCli.PushNoteToWebhook(ctx, n); err == nil {
 				synced++
 			}

@@ -65,6 +65,18 @@ func TestVaultInboxOrganizeAndSearch(t *testing.T) {
 	if err != nil || len(all) != 1 {
 		t.Fatalf("expected 1 total note, got %d (err=%v)", len(all), err)
 	}
+	// Verify DiscoverCategories & ListOrganized strictly exclude Inbox
+	if _, err := vault.AddInbox("另一条未整理的草稿", "Test", nil); err != nil {
+		t.Fatal(err)
+	}
+	orgOnly, err := vault.ListOrganized()
+	if err != nil || len(orgOnly) != 1 || orgOnly[0].Category != "01-Tech" {
+		t.Fatalf("ListOrganized should exclude Inbox, got %+v (err=%v)", orgOnly, err)
+	}
+	cats := vault.DiscoverCategories()
+	if len(cats) != 1 || cats[0] != "01-Tech" {
+		t.Fatalf("DiscoverCategories should exclude Inbox and return [01-Tech], got %+v", cats)
+	}
 	if all[0].Summary != "记录 Tailscale P2P 故障恢复思路。" {
 		t.Fatalf("summary mismatch: %q", all[0].Summary)
 	}

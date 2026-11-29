@@ -164,6 +164,56 @@ func (v *Vault) ListInbox() ([]*Note, error) {
 	return inbox, nil
 }
 
+
+// IsInInbox reports whether a note belongs to the local Inbox folder or still has inbox status.
+func (v *Vault) IsInInbox(n *Note) bool {
+	if n == nil {
+		return true
+	}
+	inboxPrefix := filepath.ToSlash(v.InboxFolder) + "/"
+	return n.Status == "inbox" || strings.HasPrefix(n.RelPath, inboxPrefix)
+}
+
+// ListOrganized returns all notes outside the Inbox folder (the exact set uploaded to cloud sync).
+func (v *Vault) ListOrganized() ([]*Note, error) {
+	all, err := v.ListNotes()
+	if err != nil {
+		return nil, err
+	}
+	var out []*Note
+	for _, n := range all {
+		if !v.IsInInbox(n) {
+			out = append(out, n)
+		}
+	}
+	return out, nil
+}
+
+// DiscoverCategories dynamically scans existing top-level category folders in the vault (excluding Inbox & hidden dirs).
+func (v *Vault) DiscoverCategories() []string {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+
+	entries, err := os.ReadDir(v.Root)
+	if err != nil {
+		return nil
+	}
+	inboxLower := strings.ToLower(strings.TrimSpace(v.InboxFolder))
+	var cats []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || strings.ToLower(name) == inboxLower {
+			continue
+		}
+		cats = append(cats, name)
+	}
+	sort.Strings(cats)
+	return cats
+}
+
 // FindByID locates a note by its frontmatter ID.
 func (v *Vault) FindByID(id string) (*Note, error) {
 	notes, err := v.ListNotes()

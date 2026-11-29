@@ -206,11 +206,7 @@ func (b *BotHandler) handleUserText(msgID, text string) {
 	}
 	notify.Send("📥 飞书消息已存入 Inbox", note.Title)
 
-	if b.client.BitableEnabled() && b.client.cfg.AutoSync {
-		if recID, err := b.client.SyncNoteToBitable(ctx, note); err == nil && recID != "" {
-			_ = b.vault.UpdateFeishuRecordID(note, recID)
-		}
-	}
+	// Keep raw Inbox local until AI categorizes it into a formal folder.
 
 	_ = b.client.ReplyText(ctx, msgID, fmt.Sprintf("📥 已存入 Obsidian Inbox\n标题：%s\nID：%s\n\n提示：发送 `/s 关键词` 可随时检索知识库，发送 `/organize` 可触发 AI 分类整理。", note.Title, note.ID))
 }

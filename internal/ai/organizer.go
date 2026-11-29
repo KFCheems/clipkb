@@ -67,7 +67,7 @@ func (o *Organizer) Classify(ctx context.Context, note *obsidian.Note, categorie
 
 	catList := strings.Join(categories, ", ")
 	if catList == "" {
-		catList = "01-Tech, 02-Work, 03-Reading, 04-Life, 05-Ideas, 99-Archive"
+		catList = "（当前本地暂无已有分类，请根据内容主题自行创建简洁清晰的分类文件夹名，如 技术笔记、工作项目、阅读摘录、生活灵感 等）"
 	}
 
 	sysPrompt := fmt.Sprintf(`你是一个专业的个人知识库(Obsidian)整理助手。
@@ -149,7 +149,7 @@ func (o *Organizer) OrganizeInbox(ctx context.Context, vault *obsidian.Vault, on
 		errs  []error
 	)
 	for _, note := range inboxNotes {
-		res, err := o.Classify(ctx, note, vault.Categories)
+		res, err := o.Classify(ctx, note, vault.DiscoverCategories())
 		if err != nil {
 			errs = append(errs, fmt.Errorf("note %s: %w", note.ID, err))
 			continue

@@ -139,7 +139,7 @@ func (s *Server) AddInboxAndNotify(ctx context.Context, content, source string, 
 		return nil, err
 	}
 	notify.Send("📥 已存入知识库 Inbox", note.Title)
-	go s.syncNewNoteAsync(note)
+	// Inbox stays strictly local; cloud sync only uploads organized category folders.
 	return note, nil
 }
 
@@ -408,9 +408,14 @@ func (s *Server) handleOrganize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	count, errs := org.OrganizeInbox(r.Context(), vault, func(n *obsidian.Note) {
-		if fsCli != nil && fsCli.BitableEnabled() && cfg.Feishu.AutoSync {
-			if recID, err := fsCli.SyncNoteToBitable(r.Context(), n); err == nil && recID != "" {
-				_ = vault.UpdateFeishuRecordID(n, recID)
+		if fsCli != nil && cfg.Feishu.AutoSync {
+			if fsCli.BitableEnabled() {
+				if recID, err := fsCli.SyncNoteToBitable(r.Context(), n); err == nil && recID != "" {
+					_ = vault.UpdateFeishuRecordID(n, recID)
+				}
+			}
+			if fsCli.WebhookEnabled() {
+				_ = fsCli.PushNoteToWebhook(r.Context(), n)
 			}
 		}
 	})
@@ -434,7 +439,7 @@ func (s *Server) handleFeishuSync(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "飞书同步未配置，请先在「设置」页面填写飞书参数"})
 		return
 	}
-	notes, err := vault.ListNotes()
+	notes, err := vault.ListOrganized()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
@@ -452,7 +457,7 @@ func (s *Server) handleFeishuSync(w http.ResponseWriter, r *http.Request) {
 				_ = vault.UpdateFeishuRecordID(n, recID)
 			}
 			synced++
-		} else if fsCli.WebhookEnabled() && n.Status == "inbox" {
+		} else if fsCli.WebhookEnabled() {
 			if err := fsCli.PushNoteToWebhook(r.Context(), n); err != nil {
 				errMsgs = append(errMsgs, n.ID+": "+err.Error())
 				continue
