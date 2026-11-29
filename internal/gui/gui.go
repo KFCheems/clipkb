@@ -43,7 +43,9 @@ func (c *AppController) StatsText() string {
 		aiState = "已就绪"
 	}
 	fsState := "未启用"
-	if cfg.Feishu.LongConnection && fsCli != nil && fsCli.AppEnabled() {
+	if cfg.Feishu.UseCLI {
+		fsState = "CLI已授权"
+	} else if cfg.Feishu.LongConnection && fsCli != nil && fsCli.AppEnabled() {
 		fsState = "长连接中"
 	} else if fsCli != nil && (fsCli.AppEnabled() || fsCli.WebhookEnabled()) {
 		fsState = "已配置"
@@ -117,6 +119,11 @@ func (c *AppController) OrganizeInbox() (int, []error) {
 			_ = cloud.NewWebDAVClient(cfg.WebDAV).UploadNote(ctx, vault, n)
 		}
 		if fsCli != nil && cfg.Feishu.AutoSync {
+			if fsCli.CLIEnabled() && !fsCli.WikiEnabled() {
+				if docID, err := fsCli.SyncNoteViaCLI(ctx, n); err == nil && docID != "" {
+					_ = vault.UpdateFeishuWikiInfo(n, "cli", docID)
+				}
+			}
 			if fsCli.WikiEnabled() {
 				if nt, docID, _, err := fsCli.SyncNoteToWiki(ctx, n); err == nil && nt != "" {
 					_ = vault.UpdateFeishuWikiInfo(n, nt, docID)
@@ -137,7 +144,7 @@ func (c *AppController) OrganizeInbox() (int, []error) {
 // SyncFeishu syncs organized category folders (strictly ignoring Inbox) to Feishu and/or WebDAV.
 func (c *AppController) SyncFeishu() (int, error) {
 	cfg, vault, _, fsCli, _ := c.Server.Snapshot()
-	hasFeishu := fsCli != nil && (fsCli.WikiEnabled() || fsCli.BitableEnabled() || fsCli.WebhookEnabled())
+	hasFeishu := fsCli != nil && (fsCli.CLIEnabled() || fsCli.WikiEnabled() || fsCli.BitableEnabled() || fsCli.WebhookEnabled())
 	davCli := cloud.NewWebDAVClient(cfg.WebDAV)
 	hasWebDAV := davCli.Enabled()
 	if !hasFeishu && !hasWebDAV {
@@ -161,6 +168,12 @@ func (c *AppController) SyncFeishu() (int, error) {
 			return synced, err
 		}
 		for _, n := range notes {
+			if fsCli.CLIEnabled() && !fsCli.WikiEnabled() {
+				if docID, err := fsCli.SyncNoteViaCLI(ctx, n); err == nil && docID != "" && docID != n.FeishuDocID {
+					_ = vault.UpdateFeishuWikiInfo(n, "cli", docID)
+					synced++
+				}
+			}
 			if fsCli.WikiEnabled() {
 				nt, docID, created, err := fsCli.SyncNoteToWiki(ctx, n)
 				if err != nil {
@@ -270,4 +283,29 @@ func (c *AppController) TestFeishu(fsCfg config.FeishuConfig) (string, error) {
 		return "飞书自建应用鉴权成功！保存后将自动建立长连接。", nil
 	}
 	return "已检测到群机器人 Webhook 地址，保存后即可推送。", nil
+}
+
+// ConnectFeishuCLI runs automated lark-cli onboarding (opening browser only for user consent),
+// imports any discovered credentials, and saves + hot-reloads ClipKB config.
+func (c *AppController) ConnectFeishuCLI(onStatus func(string)) (*feishu.CLIAuthResult, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	res, err := feishu.RunCLIAutoConnect(ctx, onStatus)
+	if err != nil {
+		return nil, err
+	}
+	cfg := c.GetConfig()
+	cfg.Feishu.UseCLI = true
+	cfg.Feishu.AutoSync = true
+	if res.AppID != "" {
+		cfg.Feishu.AppID = res.AppID
+	}
+	if res.AppSecret != "" {
+		cfg.Feishu.AppSecret = res.AppSecret
+		cfg.Feishu.WikiEnabled = true
+	}
+	if err := c.SaveConfig(cfg); err != nil {
+		return res, err
+	}
+	return res, nil
 }

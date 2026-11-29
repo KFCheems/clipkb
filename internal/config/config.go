@@ -58,6 +58,7 @@ type FeishuConfig struct {
 	// Mode 2 & 3: Feishu Self-Built App (Bot Search/Inbox + Bitable Sync)
 	AppID             string `json:"app_id"`
 	AppSecret         string `json:"app_secret"`
+	UseCLI            bool   `json:"use_cli"`
 	LongConnection    bool   `json:"long_connection"`
 	WikiEnabled       bool   `json:"wiki_enabled"`
 	WikiSpaceID       string `json:"wiki_space_id"` // true = official WebSocket long connection (no public IP/URL needed!)

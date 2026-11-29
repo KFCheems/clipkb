@@ -103,6 +103,7 @@ const (
 	idPreLlama  = 115
 	idPreDS     = 116
 	idBtnTestDAV = 117
+	idBtnFSCLI   = 118
 )
 
 type point struct{ X, Y int32 }
@@ -377,6 +378,7 @@ func buildWinControls(hwnd, hInst uintptr) {
 	winUI.aiAutoCheck = addSet(makeCtrl(hwnd, hInst, "BUTTON", "开启后台定时自动整理 Inbox", bsAutoCheckBox, 0, 170, 356, 260, 24, 0))
 
 	winUI.fsLongCheck = addSet(makeCtrl(hwnd, hInst, "BUTTON", "启用飞书官方长连接（WebSocket，免公网域名）", bsAutoCheckBox, 0, 170, 396, 360, 24, 0))
+	addSet(makeCtrl(hwnd, hInst, "BUTTON", "🚀 一键授权", bsPushButton, 0, 622, 394, 110, 26, idBtnFSCLI))
 	addSet(makeCtrl(hwnd, hInst, "BUTTON", "🧪 测试飞书", bsPushButton, 0, 740, 394, 106, 26, idBtnTestFS))
 	winUI.fsAppIDEdit = addSetRow(428, "飞书 App ID:", false, 300)
 	addSet(makeCtrl(hwnd, hInst, "STATIC", "App Secret:", 0, 0, 485, 432, 80, 22, 0))
@@ -642,6 +644,22 @@ func mainWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
 						msgBox("WebDAV 连接失败", err.Error(), true)
 					} else {
 						msgBox("WebDAV 测试通过", m, false)
+					}
+				})
+			}()
+		case idBtnFSCLI:
+			setText(winUI.statusLbl, "🚀 正在启动飞书 CLI 自动化授权，请留意浏览器弹窗...")
+			go func() {
+				res, err := winCtrl.ConnectFeishuCLI(func(st string) {
+					postUI(func() { setText(winUI.statusLbl, "🚀 "+st) })
+				})
+				postUI(func() {
+					loadSettingsWin()
+					setText(winUI.statusLbl, winCtrl.StatsText())
+					if err != nil {
+						msgBox("飞书 CLI 授权未完成", err.Error(), true)
+					} else {
+						msgBox("飞书授权成功", res.Summary, false)
 					}
 				})
 			}()

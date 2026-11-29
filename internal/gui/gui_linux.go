@@ -269,6 +269,9 @@ static void init_clipkb_ui() {
 	GtkWidget *bTestFS = gtk_button_new_with_label("🧪 测试飞书");
 	g_signal_connect(bTestFS, "clicked", G_CALLBACK(on_btn_clicked), (gpointer)13);
 	gtk_box_pack_end(GTK_BOX(fsTop), bTestFS, FALSE, FALSE, 0);
+	GtkWidget *bCLI = gtk_button_new_with_label("🚀 一键飞书授权");
+	g_signal_connect(bCLI, "clicked", G_CALLBACK(on_btn_clicked), (gpointer)15);
+	gtk_box_pack_end(GTK_BOX(fsTop), bCLI, FALSE, FALSE, 0);
 	gtk_grid_attach(GTK_GRID(fsGrid), fsTop, 0, 0, 2, 1);
 
 	ui.fs_domain = gtk_combo_box_text_new();
@@ -750,6 +753,23 @@ func goOnAction(actionID C.int) {
 					showDialog("WebDAV 连接失败", err.Error(), true)
 				} else {
 					showDialog("WebDAV 测试通过", msg, false)
+				}
+			})
+		}()
+
+	case 15: // One-click Feishu CLI OAuth
+		setLabel(C.ui.status_label, "🚀 正在启动飞书 CLI 自动化授权，请留意浏览器弹窗...")
+		go func() {
+			res, err := gtkCtrl.ConnectFeishuCLI(func(st string) {
+				runOnGTK(func() { setLabel(C.ui.status_label, "🚀 "+st) })
+			})
+			runOnGTK(func() {
+				loadSettingsIntoGTK()
+				setLabel(C.ui.status_label, gtkCtrl.StatsText())
+				if err != nil {
+					showDialog("飞书 CLI 授权未完成", err.Error(), true)
+				} else {
+					showDialog("飞书授权成功", res.Summary, false)
 				}
 			})
 		}()
