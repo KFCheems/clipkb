@@ -23,6 +23,7 @@ var (
 	procGetCursorPos        = user32.NewProc("GetCursorPos")
 	procGetForegroundWindow = user32.NewProc("GetForegroundWindow")
 	procGetWindowTextW      = user32.NewProc("GetWindowTextW")
+	procGetWindowRect       = user32.NewProc("GetWindowRect")
 	procKeybdEvent          = user32.NewProc("keybd_event")
 	procOpenClipboard       = user32.NewProc("OpenClipboard")
 	procCloseClipboard      = user32.NewProc("CloseClipboard")
@@ -81,6 +82,9 @@ const (
 	dtSingleLine    = 0x00000020
 	transparentBk   = 1
 	popupTimerID    = 1001
+	watchTimerID    = 1002
+	vkRButton       = 0x02
+	vkEscape        = 0x1B
 	hotkeyID        = 1
 )
 
@@ -209,7 +213,7 @@ func runMouseSelectionLoop(ctx context.Context, opts Options, onSave SaveFunc) {
 		timeout = 5 * time.Second
 	}
 
-	log.Printf("[capture/windows] 鼠标划词监听已启动（拖动选词释放后弹出悬浮按钮“＋ 加入知识库”）")
+	log.Printf("[capture/windows] 鼠标划词监听已启动（拖动选词释放后弹出悬浮按钮“+ 知识库”）")
 
 	var (
 		dragging   bool
@@ -299,14 +303,14 @@ func showFloatingAddButton(x, y int32, timeout time.Duration) bool {
 		procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 	})
 
-	title, _ := syscall.UTF16PtrFromString("＋ 加入知识库")
+	title, _ := syscall.UTF16PtrFromString("+ 知识库")
 	hwnd, _, _ := procCreateWindowExW.Call(
 		wsExTopmost|wsExToolWindow|wsExNoActivate,
 		uintptr(unsafe.Pointer(className)),
 		uintptr(unsafe.Pointer(title)),
 		wsPopup|wsBorder,
 		uintptr(x), uintptr(y),
-		136, 34,
+		78, 26,
 		0, 0, hInst, 0,
 	)
 	if hwnd == 0 {
@@ -318,6 +322,7 @@ func showFloatingAddButton(x, y int32, timeout time.Duration) bool {
 	popupStateMu.Unlock()
 
 	procSetTimer.Call(hwnd, popupTimerID, uintptr(timeout.Milliseconds()), 0)
+	procSetTimer.Call(hwnd, watchTimerID, 40, 0)
 	procShowWindow.Call(hwnd, swShowNoActive)
 
 	var m msg
@@ -349,8 +354,8 @@ func floatingWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr 
 
 		procSetBkMode.Call(hdc, transparentBk)
 		procSetTextColor.Call(hdc, 0x00FFFFFF) // White text
-		label, _ := syscall.UTF16FromString("＋ 加入知识库")
-		rc := rect{0, 0, 136, 34}
+		label, _ := syscall.UTF16FromString("+ 知识库")
+		rc := rect{0, 0, 78, 26}
 		procDrawTextW.Call(hdc, uintptr(unsafe.Pointer(&label[0])), uintptr(len(label)-1), uintptr(unsafe.Pointer(&rc)), dtCenter|dtVCenter|dtSingleLine)
 		procEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
 		return 0
@@ -362,7 +367,32 @@ func floatingWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr 
 		procDestroyWindow.Call(hwnd)
 		return 0
 	case wmTimer:
+		if wParam == watchTimerID {
+			// Dismiss immediately on Escape or mouse click outside the tiny pill (selection cancelled)
+			esc, _, _ := procGetAsyncKeyState.Call(vkEscape)
+			if (esc & 0x8000) != 0 {
+				procKillTimer.Call(hwnd, popupTimerID)
+				procKillTimer.Call(hwnd, watchTimerID)
+				procDestroyWindow.Call(hwnd)
+				return 0
+			}
+			lbtn, _, _ := procGetAsyncKeyState.Call(vkLButton)
+			rbtn, _, _ := procGetAsyncKeyState.Call(vkRButton)
+			if (lbtn&0x8000) != 0 || (rbtn&0x8000) != 0 {
+				var pt point
+				var wr rect
+				procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+				procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&wr)))
+				if pt.X < wr.Left || pt.X > wr.Right || pt.Y < wr.Top || pt.Y > wr.Bottom {
+					procKillTimer.Call(hwnd, popupTimerID)
+					procKillTimer.Call(hwnd, watchTimerID)
+					procDestroyWindow.Call(hwnd)
+				}
+			}
+			return 0
+		}
 		procKillTimer.Call(hwnd, popupTimerID)
+		procKillTimer.Call(hwnd, watchTimerID)
 		procDestroyWindow.Call(hwnd)
 		return 0
 	case wmDestroy:
