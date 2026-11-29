@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClipKB · 个人知识库控制台</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #6366f1;
+      --accent-hover: #4f46e5;
+      --green: #10b981;
+      --amber: #f59e0b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding: 24px;
+    }
+    .container { max-width: 1020px; margin: 0 auto; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 12px; margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid var(--border);
+    }
+    h1 { font-size: 1.45rem; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+    .badge {
+      font-size: 0.75rem; background: #312e81; color: #c7d2fe;
+      padding: 3px 9px; border-radius: 999px; font-weight: 500;
+    }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    button {
+      background: var(--accent); color: #fff; border: none; border-radius: 8px;
+      padding: 8px 14px; font-size: 0.88rem; font-weight: 600; cursor: pointer;
+      transition: background 0.15s;
+    }
+    button:hover { background: var(--accent-hover); }
+    button.secondary { background: var(--panel); border: 1px solid var(--border); color: var(--text); }
+    button.secondary:hover { background: #293548; }
+    button.green { background: #059669; }
+    button.green:hover { background: #047857; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-bottom: 20px; }
+    @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px;
+    }
+    .card h2 { font-size: 1rem; margin-bottom: 12px; color: #e2e8f0; display: flex; justify-content: space-between; }
+    textarea, input, select {
+      width: 100%; background: #0f172a; color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 10px 12px; font-size: 0.92rem; font-family: inherit;
+    }
+    textarea { min-height: 92px; resize: vertical; margin-bottom: 10px; }
+    .row { display: flex; gap: 10px; align-items: center; }
+    .stats { display: flex; gap: 16px; font-size: 0.85rem; color: var(--muted); margin-top: 8px; flex-wrap: wrap; }
+    .stats strong { color: var(--text); }
+    .results { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; }
+    .note-item {
+      background: #0f172a; border: 1px solid var(--border); border-radius: 10px; padding: 14px;
+    }
+    .note-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
+    .note-title { font-weight: 600; font-size: 0.98rem; color: #f1f5f9; }
+    .pill {
+      font-size: 0.72rem; padding: 2px 8px; border-radius: 999px; background: #1e293b;
+      border: 1px solid var(--border); color: #cbd5e1;
+    }
+    .pill.inbox { border-color: var(--amber); color: #fde68a; }
+    .pill.organized { border-color: var(--green); color: #a7f3d0; }
+    .note-snippet { font-size: 0.88rem; color: #cbd5e1; white-space: pre-wrap; margin-bottom: 8px; }
+    .note-meta { font-size: 0.76rem; color: var(--muted); display: flex; gap: 12px; flex-wrap: wrap; }
+    #toast {
+      position: fixed; bottom: 20px; right: 20px; background: #10b981; color: #052e16;
+      padding: 10px 16px; border-radius: 8px; font-weight: 600; font-size: 0.88rem;
+      display: none; box-shadow: 0 10px 25px rgba(0,0,0,0.4); z-index: 999;
+    }
+    .bookmarklet {
+      display: inline-block; margin-top: 8px; padding: 5px 10px; border-radius: 6px;
+      background: #312e81; color: #e0e7ff; text-decoration: none; font-size: 0.8rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>ClipKB 个人知识库 <span class="badge">Obsidian + AI + 飞书</span></h1>
+      <div class="actions">
+        <button class="green" onclick="triggerOrganize()">✨ AI 整理 Inbox</button>
+        <button class="secondary" onclick="triggerFeishuSync()">☁️ 同步到飞书</button>
+        <button class="secondary" onclick="loadStats(); runSearch()">🔄 刷新</button>
+      </div>
+    </header>
+
+    <div class="grid">
+      <div class="card">
+        <h2>📥 快速录入 Inbox</h2>
+        <textarea id="quickText" placeholder="粘贴或输入任何想法、摘录、代码片段，默认作为独立消息存入 Obsidian 00-Inbox..."></textarea>
+        <div class="row">
+          <input id="quickSource" type="text" placeholder="来源备注（可选，如：网页/读书笔记）" />
+          <button onclick="addInbox()" style="white-space:nowrap;">加入知识库</button>
+        </div>
+        <div class="stats" id="statsBar">正在加载统计...</div>
+        <div>
+          <a class="bookmarklet" id="bookmarkletLink" href="#">📌 拖到浏览器书签栏：划词一键入库</a>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>🔍 全文检索知识库</h2>
+        <div class="row" style="margin-bottom:10px;">
+          <input id="searchInput" type="text" placeholder="输入关键词搜索标题、摘要、标签或正文..." onkeydown="if(event.key==='Enter')runSearch()" />
+          <button onclick="runSearch()" style="white-space:nowrap;">检索</button>
+        </div>
+        <div class="row">
+          <input id="catFilter" type="text" placeholder="按分类筛选（如 01-Tech）" />
+          <input id="tagFilter" type="text" placeholder="按标签筛选（如 inbox）" />
+        </div>
+        <p style="font-size:0.78rem; color:var(--muted); margin-top:10px;">
+          提示：在飞书机器人对话框发送 <code>/s 关键词</code> 也可随时远程检索同一份知识库。
+        </p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>📚 笔记列表 <span id="resultCount" style="font-size:0.82rem; color:var(--muted); font-weight:400;"></span></h2>
+      <div class="results" id="results"></div>
+    </div>
+  </div>
+
+  <div id="toast"></div>
+
+  <script>
+    const originUrl = window.location.origin;
+    const bmCode = `javascript:(function(){var t=window.getSelection().toString().trim();if(!t){alert('请先用鼠标选中要保存的文字');return;}fetch('${originUrl}/api/inbox',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({content:t,source:document.title+' ('+location.href+')'})}).then(r=>r.json()).then(d=>{alert('已存入个人知识库 Inbox: '+(d.note?d.note.title:'成功'));}).catch(e=>alert('连接本地 ClipKB 失败: '+e));})();`;
+    document.getElementById('bookmarkletLink').setAttribute('href', bmCode);
+
+    function showToast(msg, isErr) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.background = isErr ? '#ef4444' : '#10b981';
+      el.style.color = isErr ? '#fff' : '#052e16';
+      el.style.display = 'block';
+      setTimeout(() => { el.style.display = 'none'; }, 3200);
+    }
+
+    async function loadStats() {
+      const res = await fetch('/api/stats');
+      const d = await res.json();
+      document.getElementById('statsBar').innerHTML =
+        `<span>总笔记: <strong>${d.total}</strong></span>` +
+        `<span>待整理 Inbox: <strong>${d.inbox}</strong></span>` +
+        `<span>AI: <strong>${d.ai_enabled ? '已启用' : '未配置'}</strong></span>` +
+        `<span>飞书: <strong>${d.feishu_enabled ? '已配置' : '未配置'}</strong></span>`;
+    }
+
+    async function addInbox() {
+      const content = document.getElementById('quickText').value.trim();
+      const source = document.getElementById('quickSource').value.trim() || 'Web UI';
+      if (!content) return showToast('内容不能为空', true);
+      const res = await fetch('/api/inbox', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({content, source})
+      });
+      const d = await res.json();
+      if (!res.ok) return showToast(d.error || '写入失败', true);
+      document.getElementById('quickText').value = '';
+      showToast('✓ 已存入 Obsidian Inbox');
+      loadStats();
+      runSearch();
+    }
+
+    async function runSearch() {
+      const q = encodeURIComponent(document.getElementById('searchInput').value.trim());
+      const cat = encodeURIComponent(document.getElementById('catFilter').value.trim());
+      const tag = encodeURIComponent(document.getElementById('tagFilter').value.trim());
+      const res = await fetch(`/api/search?q=${q}&category=${cat}&tag=${tag}&limit=30`);
+      const d = await res.json();
+      const hits = d.hits || [];
+      document.getElementById('resultCount').textContent = `共 ${hits.length} 条`;
+      const box = document.getElementById('results');
+      if (!hits.length) {
+        box.innerHTML = '<p style="color:var(--muted); font-size:0.9rem;">暂无匹配的笔记。</p>';
+        return;
+      }
+      box.innerHTML = hits.map(h => {
+        const n = h.note;
+        const statusCls = n.status === 'inbox' ? 'inbox' : 'organized';
+        const tags = (n.tags || []).map(t => `<span class="pill">#${escapeHtml(t)}</span>`).join(' ');
+        const summary = n.summary ? `<div style="font-size:0.84rem;color:#a5b4fc;margin-bottom:6px;">✨ ${escapeHtml(n.summary)}</div>` : '';
+        return `<div class="note-item">
+          <div class="note-head">
+            <span class="note-title">${escapeHtml(n.title)}</span>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <span class="pill ${statusCls}">${escapeHtml(n.status)}</span>
+              <span class="pill">${escapeHtml(n.category)}</span>
+              ${tags}
+            </div>
+          </div>
+          ${summary}
+          <div class="note-snippet">${escapeHtml(h.snippet || n.content)}</div>
+          <div class="note-meta">
+            <span>路径: ${escapeHtml(n.rel_path)}</span>
+            <span>来源: ${escapeHtml(n.source || '本地')}</span>
+            <span>时间: ${new Date(n.created_at).toLocaleString()}</span>
+          </div>
+        </div>`;
+      }).join('');
+    }
+
+    async function triggerOrganize() {
+      showToast('正在调用 AI 整理 Inbox...');
+      const res = await fetch('/api/organize', {method: 'POST'});
+      const d = await res.json();
+      if (!res.ok) return showToast(d.error || 'AI 整理失败', true);
+      showToast(`✨ AI 整理完成：归档 ${d.organized} 条`);
+      loadStats();
+      runSearch();
+    }
+
+    async function triggerFeishuSync() {
+      showToast('正在同步到飞书...');
+      const res = await fetch('/api/feishu/sync', {method: 'POST'});
+      const d = await res.json();
+      if (!res.ok) return showToast(d.error || '同步失败', true);
+      showToast(`☁️ 飞书同步完成：成功 ${d.synced} 条`);
+      loadStats();
+    }
+
+    function escapeHtml(s) {
+      return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    loadStats();
+    runSearch();
+  </script>
+</body>
+</html>

@@ -1,0 +1,48 @@
+{
+  "server": {
+    "listen_addr": "127.0.0.1:18765"
+  },
+  "obsidian": {
+    "vault_path": "/home/yourname/ObsidianVault",
+    "inbox_folder": "00-Inbox",
+    "categories": [
+      "01-Tech",
+      "02-Work",
+      "03-Reading",
+      "04-Life",
+      "05-Ideas",
+      "99-Archive"
+    ],
+    "update_moc": true
+  },
+  "capture": {
+    "enabled": true,
+    "mode": "both",
+    "poll_interval_ms": 350,
+    "popup_timeout_sec": 5,
+    "min_text_len": 2,
+    "hotkey": "Alt+Shift+K"
+  },
+  "ai": {
+    "enabled": true,
+    "base_url": "http://127.0.0.1:11434/v1",
+    "api_key": "ollama",
+    "model": "qwen2.5:7b",
+    "auto_organize": false,
+    "organize_interval_mins": 10,
+    "timeout_sec": 60
+  },
+  "feishu": {
+    "domain": "https://open.feishu.cn",
+    "long_connection": true,
+    "app_id": "",
+    "app_secret": "",
+    "verification_token": "",
+    "encrypt_key": "",
+    "bitable_app_token": "",
+    "bitable_table_id": "",
+    "webhook_url": "",
+    "webhook_secret": "",
+    "auto_sync": false
+  }
+}

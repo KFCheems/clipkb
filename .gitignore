@@ -1,0 +1,12 @@
+# Local configuration containing API keys or Feishu secrets
+config.json
+
+# Pre-compiled binaries (built automatically by GitHub Actions on release tags)
+bin/
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
