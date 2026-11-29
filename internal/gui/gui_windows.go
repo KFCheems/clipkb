@@ -155,6 +155,8 @@ type winControls struct {
 	fsLongCheck uintptr
 	fsAppIDEdit uintptr
 	fsSecretEd  uintptr
+	fsWikiCheck uintptr
+	fsWikiSpcEd uintptr
 	fsBitAppEd  uintptr
 	fsBitTblEd  uintptr
 	fsHookEdit  uintptr
@@ -379,10 +381,14 @@ func buildWinControls(hwnd, hInst uintptr) {
 	winUI.fsAppIDEdit = addSetRow(428, "飞书 App ID:", false, 300)
 	addSet(makeCtrl(hwnd, hInst, "STATIC", "App Secret:", 0, 0, 485, 432, 80, 22, 0))
 	winUI.fsSecretEd = addSet(makeCtrl(hwnd, hInst, "EDIT", "", esAutoHScroll|esPassword|wsTabStop, wsExClientEdge, 565, 428, 281, 26, 0))
-	winUI.fsBitAppEd = addSetRow(462, "多维表格 AppToken:", false, 300)
-	addSet(makeCtrl(hwnd, hInst, "STATIC", "Table ID:", 0, 0, 485, 466, 75, 22, 0))
-	winUI.fsBitTblEd = addSet(makeCtrl(hwnd, hInst, "EDIT", "", esAutoHScroll|wsTabStop, wsExClientEdge, 565, 462, 281, 26, 0))
-	winUI.fsHookEdit = addSetRow(496, "群机器人 Webhook:", false, 676)
+	winUI.fsWikiCheck = addSet(makeCtrl(hwnd, hInst, "BUTTON", "飞书知识库 Wiki 自动建目录并写云文档", bsAutoCheckBox, 0, 170, 462, 300, 24, 0))
+	addSet(makeCtrl(hwnd, hInst, "STATIC", "空间ID(可选):", 0, 0, 475, 466, 95, 22, 0))
+	winUI.fsWikiSpcEd = addSet(makeCtrl(hwnd, hInst, "EDIT", "", esAutoHScroll|wsTabStop, wsExClientEdge, 575, 462, 271, 26, 0))
+	winUI.fsBitAppEd = addSetRow(496, "多维表格(可选):", false, 200)
+	addSet(makeCtrl(hwnd, hInst, "STATIC", "Table:", 0, 0, 380, 500, 45, 22, 0))
+	winUI.fsBitTblEd = addSet(makeCtrl(hwnd, hInst, "EDIT", "", esAutoHScroll|wsTabStop, wsExClientEdge, 430, 496, 150, 26, 0))
+	addSet(makeCtrl(hwnd, hInst, "STATIC", "Webhook:", 0, 0, 590, 500, 68, 22, 0))
+	winUI.fsHookEdit = addSet(makeCtrl(hwnd, hInst, "EDIT", "", esAutoHScroll|wsTabStop, wsExClientEdge, 662, 496, 184, 26, 0))
 	winUI.fsAutoCheck = addSet(makeCtrl(hwnd, hInst, "BUTTON", "新收录或 AI 归档后自动同步到飞书", bsAutoCheckBox, 0, 170, 530, 320, 24, 0))
 
 	winUI.davCheck = addSet(makeCtrl(hwnd, hInst, "BUTTON", "启用 WebDAV 云同步（自动忽略 Inbox，仅传正式目录）", bsAutoCheckBox, 0, 170, 560, 420, 24, 0))
@@ -474,6 +480,8 @@ func loadSettingsWin() {
 	setCheck(winUI.fsLongCheck, c.Feishu.LongConnection)
 	setText(winUI.fsAppIDEdit, c.Feishu.AppID)
 	setText(winUI.fsSecretEd, c.Feishu.AppSecret)
+	setCheck(winUI.fsWikiCheck, c.Feishu.WikiEnabled)
+	setText(winUI.fsWikiSpcEd, c.Feishu.WikiSpaceID)
 	setText(winUI.fsBitAppEd, c.Feishu.BitableAppToken)
 	setText(winUI.fsBitTblEd, c.Feishu.BitableTableID)
 	setText(winUI.fsHookEdit, c.Feishu.WebhookURL)
@@ -502,6 +510,8 @@ func collectWinConfig() *config.Config {
 	base.Feishu.LongConnection = getCheck(winUI.fsLongCheck)
 	base.Feishu.AppID = getText(winUI.fsAppIDEdit)
 	base.Feishu.AppSecret = getText(winUI.fsSecretEd)
+	base.Feishu.WikiEnabled = getCheck(winUI.fsWikiCheck)
+	base.Feishu.WikiSpaceID = getText(winUI.fsWikiSpcEd)
 	base.Feishu.BitableAppToken = getText(winUI.fsBitAppEd)
 	base.Feishu.BitableTableID = getText(winUI.fsBitTblEd)
 	base.Feishu.WebhookURL = getText(winUI.fsHookEdit)

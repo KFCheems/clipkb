@@ -117,6 +117,11 @@ func (c *AppController) OrganizeInbox() (int, []error) {
 			_ = cloud.NewWebDAVClient(cfg.WebDAV).UploadNote(ctx, vault, n)
 		}
 		if fsCli != nil && cfg.Feishu.AutoSync {
+			if fsCli.WikiEnabled() {
+				if nt, docID, _, err := fsCli.SyncNoteToWiki(ctx, n); err == nil && nt != "" {
+					_ = vault.UpdateFeishuWikiInfo(n, nt, docID)
+				}
+			}
 			if fsCli.BitableEnabled() {
 				if recID, err := fsCli.SyncNoteToBitable(ctx, n); err == nil && recID != "" {
 					_ = vault.UpdateFeishuRecordID(n, recID)
@@ -132,7 +137,7 @@ func (c *AppController) OrganizeInbox() (int, []error) {
 // SyncFeishu syncs organized category folders (strictly ignoring Inbox) to Feishu and/or WebDAV.
 func (c *AppController) SyncFeishu() (int, error) {
 	cfg, vault, _, fsCli, _ := c.Server.Snapshot()
-	hasFeishu := fsCli != nil && (fsCli.BitableEnabled() || fsCli.WebhookEnabled())
+	hasFeishu := fsCli != nil && (fsCli.WikiEnabled() || fsCli.BitableEnabled() || fsCli.WebhookEnabled())
 	davCli := cloud.NewWebDAVClient(cfg.WebDAV)
 	hasWebDAV := davCli.Enabled()
 	if !hasFeishu && !hasWebDAV {
@@ -156,6 +161,18 @@ func (c *AppController) SyncFeishu() (int, error) {
 			return synced, err
 		}
 		for _, n := range notes {
+			if fsCli.WikiEnabled() {
+				nt, docID, created, err := fsCli.SyncNoteToWiki(ctx, n)
+				if err != nil {
+					return synced, err
+				}
+				if nt != "" && (nt != n.FeishuWikiNode || docID != n.FeishuDocID) {
+					_ = vault.UpdateFeishuWikiInfo(n, nt, docID)
+				}
+				if created {
+					synced++
+				}
+			}
 			if fsCli.BitableEnabled() {
 				recID, err := fsCli.SyncNoteToBitable(ctx, n)
 				if err != nil {
@@ -242,6 +259,13 @@ func (c *AppController) TestFeishu(fsCfg config.FeishuConfig) (string, error) {
 		defer cancel()
 		if _, err := cli.GetTenantAccessToken(ctx); err != nil {
 			return "", fmt.Errorf("飞书应用鉴权失败: %w", err)
+		}
+		if cli.WikiEnabled() {
+			if spc, err := cli.ResolveWikiSpaceID(ctx); err == nil {
+				return "飞书鉴权成功！已识别知识空间 (" + spc + ")，将自动建目录并写入云文档。", nil
+			} else {
+				return "飞书鉴权成功（长连接可用），但知识空间未就绪：" + err.Error(), nil
+			}
 		}
 		return "飞书自建应用鉴权成功！保存后将自动建立长连接。", nil
 	}

@@ -38,6 +38,8 @@ typedef struct {
 	GtkWidget *fs_longconn;
 	GtkWidget *fs_appid;
 	GtkWidget *fs_appsec;
+	GtkWidget *fs_wiki_check;
+	GtkWidget *fs_wiki_space;
 	GtkWidget *fs_bitable_app;
 	GtkWidget *fs_bitable_tbl;
 	GtkWidget *fs_webhook;
@@ -276,11 +278,15 @@ static void init_clipkb_ui() {
 	ui.fs_appid = add_form_row(fsGrid, 2, "App ID:", gtk_entry_new());
 	ui.fs_appsec = add_form_row(fsGrid, 3, "App Secret:", gtk_entry_new());
 	gtk_entry_set_visibility(GTK_ENTRY(ui.fs_appsec), FALSE);
-	ui.fs_bitable_app = add_form_row(fsGrid, 4, "多维表格 App Token:", gtk_entry_new());
-	ui.fs_bitable_tbl = add_form_row(fsGrid, 5, "多维表格 Table ID:", gtk_entry_new());
-	ui.fs_webhook = add_form_row(fsGrid, 6, "群机器人 Webhook:", gtk_entry_new());
-	ui.fs_autosync = gtk_check_button_new_with_label("新收录或 AI 归档后自动同步到飞书");
-	gtk_grid_attach(GTK_GRID(fsGrid), ui.fs_autosync, 1, 7, 1, 1);
+	ui.fs_wiki_check = gtk_check_button_new_with_label("启用飞书知识库 Wiki 自动建分类目录并写入云文档（推荐）");
+	gtk_grid_attach(GTK_GRID(fsGrid), ui.fs_wiki_check, 1, 4, 1, 1);
+	ui.fs_wiki_space = add_form_row(fsGrid, 5, "知识空间 ID(可留空):", gtk_entry_new());
+	gtk_entry_set_placeholder_text(GTK_ENTRY(ui.fs_wiki_space), "留空则自动识别机器人所在第一个飞书知识空间");
+	ui.fs_bitable_app = add_form_row(fsGrid, 6, "多维表格 App Token:", gtk_entry_new());
+	ui.fs_bitable_tbl = add_form_row(fsGrid, 7, "多维表格 Table ID:", gtk_entry_new());
+	ui.fs_webhook = add_form_row(fsGrid, 8, "群机器人 Webhook:", gtk_entry_new());
+	ui.fs_autosync = gtk_check_button_new_with_label("AI 归档后自动同步到飞书（忽略 Inbox）");
+	gtk_grid_attach(GTK_GRID(fsGrid), ui.fs_autosync, 1, 9, 1, 1);
 	gtk_box_pack_start(GTK_BOX(setBox), fsFrame, FALSE, FALSE, 0);
 
 
@@ -543,6 +549,12 @@ func loadSettingsIntoGTK() {
 	}
 	setEntry(C.ui.fs_appid, c.Feishu.AppID)
 	setEntry(C.ui.fs_appsec, c.Feishu.AppSecret)
+	if c.Feishu.WikiEnabled {
+		C.set_check(C.ui.fs_wiki_check, 1)
+	} else {
+		C.set_check(C.ui.fs_wiki_check, 0)
+	}
+	setEntry(C.ui.fs_wiki_space, c.Feishu.WikiSpaceID)
 	setEntry(C.ui.fs_bitable_app, c.Feishu.BitableAppToken)
 	setEntry(C.ui.fs_bitable_tbl, c.Feishu.BitableTableID)
 	setEntry(C.ui.fs_webhook, c.Feishu.WebhookURL)
@@ -605,6 +617,8 @@ func collectGTKConfig() *config.Config {
 	base.Feishu.LongConnection = C.get_check(C.ui.fs_longconn) != 0
 	base.Feishu.AppID = getEntry(C.ui.fs_appid)
 	base.Feishu.AppSecret = getEntry(C.ui.fs_appsec)
+	base.Feishu.WikiEnabled = C.get_check(C.ui.fs_wiki_check) != 0
+	base.Feishu.WikiSpaceID = getEntry(C.ui.fs_wiki_space)
 	base.Feishu.BitableAppToken = getEntry(C.ui.fs_bitable_app)
 	base.Feishu.BitableTableID = getEntry(C.ui.fs_bitable_tbl)
 	base.Feishu.WebhookURL = getEntry(C.ui.fs_webhook)

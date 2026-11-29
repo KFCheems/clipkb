@@ -58,7 +58,9 @@ type FeishuConfig struct {
 	// Mode 2 & 3: Feishu Self-Built App (Bot Search/Inbox + Bitable Sync)
 	AppID             string `json:"app_id"`
 	AppSecret         string `json:"app_secret"`
-	LongConnection    bool   `json:"long_connection"` // true = official WebSocket long connection (no public IP/URL needed!)
+	LongConnection    bool   `json:"long_connection"`
+	WikiEnabled       bool   `json:"wiki_enabled"`
+	WikiSpaceID       string `json:"wiki_space_id"` // true = official WebSocket long connection (no public IP/URL needed!)
 	VerificationToken string `json:"verification_token"`
 	EncryptKey        string `json:"encrypt_key"`
 
@@ -134,6 +136,7 @@ func DefaultConfig() *Config {
 		Feishu: FeishuConfig{
 			Domain:         "https://open.feishu.cn",
 			LongConnection: true,
+			WikiEnabled:    true,
 			AutoSync:       false,
 		},
 	}

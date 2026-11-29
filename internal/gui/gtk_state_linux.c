@@ -28,6 +28,8 @@ typedef struct {
 	GtkWidget *fs_longconn;
 	GtkWidget *fs_appid;
 	GtkWidget *fs_appsec;
+	GtkWidget *fs_wiki_check;
+	GtkWidget *fs_wiki_space;
 	GtkWidget *fs_bitable_app;
 	GtkWidget *fs_bitable_tbl;
 	GtkWidget *fs_webhook;

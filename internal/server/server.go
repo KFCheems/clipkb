@@ -409,6 +409,11 @@ func (s *Server) handleOrganize(w http.ResponseWriter, r *http.Request) {
 
 	count, errs := org.OrganizeInbox(r.Context(), vault, func(n *obsidian.Note) {
 		if fsCli != nil && cfg.Feishu.AutoSync {
+			if fsCli.WikiEnabled() {
+				if nt, docID, _, err := fsCli.SyncNoteToWiki(r.Context(), n); err == nil && nt != "" {
+					_ = vault.UpdateFeishuWikiInfo(n, nt, docID)
+				}
+			}
 			if fsCli.BitableEnabled() {
 				if recID, err := fsCli.SyncNoteToBitable(r.Context(), n); err == nil && recID != "" {
 					_ = vault.UpdateFeishuRecordID(n, recID)

@@ -27,6 +27,8 @@ type Note struct {
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
 	FeishuRecordID string    `json:"feishu_record_id,omitempty"`
+	FeishuWikiNode string    `json:"feishu_wiki_node,omitempty"`
+	FeishuDocID    string    `json:"feishu_doc_id,omitempty"`
 	RelPath        string    `json:"rel_path"`
 	AbsPath        string    `json:"-"`
 }
@@ -294,6 +296,16 @@ func (v *Vault) OrganizeNote(note *Note, res OrganizeResult) (*Note, error) {
 }
 
 // UpdateFeishuRecordID persists the Feishu Bitable record ID in the note's frontmatter.
+// UpdateFeishuWikiInfo persists the Feishu Wiki node token and cloud Docx ID in frontmatter.
+func (v *Vault) UpdateFeishuWikiInfo(note *Note, nodeToken, docID string) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	note.FeishuWikiNode = nodeToken
+	note.FeishuDocID = docID
+	note.UpdatedAt = time.Now()
+	return os.WriteFile(note.AbsPath, []byte(renderMarkdown(note, note.Status == "organized")), 0o644)
+}
+
 func (v *Vault) UpdateFeishuRecordID(note *Note, recordID string) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -346,6 +358,12 @@ func renderMarkdown(n *Note, organized bool) string {
 	}
 	if n.FeishuRecordID != "" {
 		sb.WriteString(fmt.Sprintf("feishu_record_id: %s\n", yamlEscape(n.FeishuRecordID)))
+	}
+	if n.FeishuWikiNode != "" {
+		sb.WriteString(fmt.Sprintf("feishu_wiki_node: %s\n", yamlEscape(n.FeishuWikiNode)))
+	}
+	if n.FeishuDocID != "" {
+		sb.WriteString(fmt.Sprintf("feishu_doc_id: %s\n", yamlEscape(n.FeishuDocID)))
 	}
 	if len(n.Tags) > 0 {
 		sb.WriteString("tags:\n")
@@ -479,6 +497,10 @@ func parseFrontmatter(fm string, note *Note) {
 			note.Summary = val
 		case "feishu_record_id":
 			note.FeishuRecordID = val
+		case "feishu_wiki_node":
+			note.FeishuWikiNode = val
+		case "feishu_doc_id":
+			note.FeishuDocID = val
 		case "created":
 			if t, err := time.Parse(time.RFC3339, val); err == nil {
 				note.CreatedAt = t
