@@ -3,7 +3,7 @@
     "listen_addr": "127.0.0.1:18765"
   },
   "obsidian": {
-    "vault_path": "/home/yourname/ObsidianVault",
+    "vault_path": "/home/yourname/Documents/ObsidianVault",
     "inbox_folder": "00-Inbox",
     "categories": [
       "01-Tech",

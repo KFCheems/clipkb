@@ -78,9 +78,24 @@ type WebDAVConfig struct {
 }
 
 // DefaultConfig returns a ready-to-customize default configuration.
+func defaultDocumentsDir(home string) string {
+	if home == "" {
+		return "Documents"
+	}
+	docs := filepath.Join(home, "Documents")
+	if fi, err := os.Stat(docs); err == nil && fi.IsDir() {
+		return docs
+	}
+	zhDocs := filepath.Join(home, "文档")
+	if fi, err := os.Stat(zhDocs); err == nil && fi.IsDir() {
+		return zhDocs
+	}
+	return docs
+}
+
 func DefaultConfig() *Config {
 	home, _ := os.UserHomeDir()
-	defaultVault := filepath.Join(home, "ObsidianVault")
+	defaultVault := filepath.Join(defaultDocumentsDir(home), "ObsidianVault")
 
 	return &Config{
 		Server: ServerConfig{
