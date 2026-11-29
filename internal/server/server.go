@@ -49,6 +49,49 @@ func New(cfgPath string, cfg *config.Config, vault *obsidian.Vault, organizer *a
 	}
 }
 
+
+// ApplyConfig validates, persists, and hot-reloads configuration for both GUI and HTTP API.
+func (s *Server) ApplyConfig(incoming *config.Config) error {
+	if strings.TrimSpace(incoming.Obsidian.VaultPath) == "" {
+		return fmt.Errorf("Obsidian 仓库目录不能为空")
+	}
+	if incoming.Server.ListenAddr == "" {
+		incoming.Server.ListenAddr = "127.0.0.1:18765"
+	}
+	if incoming.Obsidian.InboxFolder == "" {
+		incoming.Obsidian.InboxFolder = "00-Inbox"
+	}
+	if incoming.Feishu.Domain == "" {
+		incoming.Feishu.Domain = "https://open.feishu.cn"
+	}
+	newVault, err := obsidian.NewVault(incoming.Obsidian.VaultPath, incoming.Obsidian.InboxFolder, incoming.Obsidian.Categories, incoming.Obsidian.UpdateMOC)
+	if err != nil {
+		return fmt.Errorf("无法打开 Obsidian 目录: %w", err)
+	}
+	if s.cfgPath != "" {
+		if err := config.Save(s.cfgPath, incoming); err != nil {
+			return fmt.Errorf("保存配置文件失败: %w", err)
+		}
+	}
+	newOrg := ai.NewOrganizer(incoming.AI)
+	newFS := feishu.NewClient(incoming.Feishu)
+	newBot := feishu.NewBotHandler(newFS, newVault, newOrg)
+
+	s.mu.Lock()
+	s.cfg = incoming
+	s.vault = newVault
+	s.organizer = newOrg
+	s.feishuCli = newFS
+	s.bot = newBot
+	hook := s.onReload
+	s.mu.Unlock()
+
+	if hook != nil {
+		hook(incoming)
+	}
+	return nil
+}
+
 // SetReloadHook registers a callback invoked after configuration is updated via GUI.
 func (s *Server) SetReloadHook(fn func(*config.Config)) {
 	s.mu.Lock()

@@ -1,25 +1,14 @@
-# ClipKB — 跨平台个人知识库划词收集与 AI 整理工具 (Go GUI)
+# ClipKB — 跨平台个人知识库划词收集与 AI 整理工具 (纯原生 GUI)
 
-ClipKB 是一个采用 **纯 Go（零第三方依赖、`CGO_ENABLED=0`）** 编写的跨平台个人知识库桌面工具，支持 **Windows** 与 **Linux (X11 / Wayland)**，**双击即用、全图形化配置、无需手动编辑配置文件**：
+ClipKB 是一个采用 **Go + 纯原生操作系统控件** 编写的超轻量个人知识库桌面工具（不依赖浏览器、不打包 Electron/WebView，窗口态内存仅 ~15–25 MB），支持 **Linux (原生 GTK3)** 与 **Windows (原生 Win32 控件)**：
 
-1. **双击启动图形界面 + 零文件可视化设置**：
-   - 直接双击运行即可自动打开独立图形控制台（Windows 下无黑框，常驻右下角系统托盘）。
-   - 在顶部切换到 **「⚙️ 可视化设置」** 即可通过原生文件夹选择框挑选 Obsidian 目录、一键填入本地 Ollama / llama.cpp / DeepSeek / OpenAI 预设、填写飞书凭据并点击 **🧪 测试连接**，点击 **「💾 保存配置并立即生效」** 实时热重载，无需重启。
-2. **鼠标划词即弹出“加入个人知识库”选项**：
-   - **Windows**：鼠标拖动选词后在光标旁弹出原生 **“＋ 加入知识库”** 悬浮按钮（不抢焦点，点击即入库），同时支持全局快捷键 `Alt+Shift+K` 与系统托盘右键菜单。
-   - **Linux (KDE Plasma / GNOME / X11 / Wayland)**：自动监听鼠标 PRIMARY 选区（无需 `Ctrl+C`），弹出桌面操作按钮 **“📥 加入个人知识库”**。
-3. **优先本地 Obsidian + AI 自动整理分类**：
-   - 默认每条独立存入 Obsidian `00-Inbox/`，AI 自动生成标题、摘要、标签、Obsidian `[[双向链接]]` 并归档到对应分类目录，同时维护 `_Index.md` (MOC)。
-4. **飞书长连接免公网接入**：
-   - 开启长连接后无需公网域名/内网穿透，直接在飞书里发消息录入本地 Obsidian Inbox、发 `/s 关键词` 返回检索卡片、发 `/organize` 远程触发 AI 整理，并支持多维表格同步与群机器人推送。
-
-## 快速使用
-
-1. 从 [Releases](../../releases) 下载对应系统的可执行文件：
-   - **Windows**：双击 `clipkb-windows-amd64.exe` 直接启动（无黑框，常驻系统托盘，自动打开图形界面）。
-   - **Linux**：直接运行 `./clipkb-linux-amd64` 即可打开独立图形窗口（Fedora/KDE 需安装 `sudo dnf install -y xclip xdotool libnotify` 支持划词弹窗）。
-2. 在打开的图形界面点击顶部 **「⚙️ 可视化设置」**：
-   - 点击 **「📁 浏览选择」** 选中你的 Obsidian 仓库目录；
-   - 选择 AI 预设并测试连接；
-   - 如需接入飞书，填入自建应用 `App ID` / `App Secret` 并点击 **「🧪 测试飞书」**；
-   - 点击 **「💾 保存配置并立即生效」** 即可开始使用。
+- **双击即开纯原生窗口，零配置文件**：
+  - **Linux**：基于系统原生 **GTK3** 控件（原生 Fcitx5/IBus 中文输入、`GtkFileChooserDialog` 目录选择框），直接运行 `./clipkb-linux-amd64` 即可打开主窗口。
+  - **Windows**：纯 Go 调用原生 **Win32** 控件（无黑框 GUI、零 CGO），点关闭自动最小化到右下角系统托盘，双击托盘随时唤出。
+- **全图形化可视化设置（实时热重载）**：在主窗口切换到 **「⚙️ 可视化设置」** 即可浏览选择 Obsidian 仓库目录、一键套用 Ollama / llama.cpp / DeepSeek 预设、测试 AI 与飞书连通性，保存后实时生效无需重启。
+- **鼠标划词即弹出“加入个人知识库”选项**：
+  - **Windows**：鼠标拖动选词释放后在光标旁弹出原生 **“＋ 加入知识库”** 悬浮按钮 + 全局快捷键 `Alt+Shift+K`。
+  - **Linux (X11 / Wayland)**：自动监听鼠标 PRIMARY 选区，弹出原生桌面操作通知 **“📥 加入个人知识库”**（Fedora 需安装 `xclip xdotool libnotify`）。
+- **优先本地 Obsidian + AI 自动整理 + 飞书长连接**：
+  - 每条默认作为独立 Markdown 存入 Obsidian `00-Inbox/`，AI 自动生成摘要/标签/双链并归档至对应分类目录及 `_Index.md`；
+  - 内置纯 Go **飞书官方长连接 (WebSocket)**，无需公网域名即可在飞书里发消息录入 Inbox、发 `/s 关键词` 返回检索卡片、发 `/organize` 远程触发 AI 整理，并支持多维表格同步。

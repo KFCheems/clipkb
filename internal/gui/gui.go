@@ -1,0 +1,211 @@
+package gui
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"clipkb/internal/config"
+	"clipkb/internal/feishu"
+	"clipkb/internal/obsidian"
+	"clipkb/internal/search"
+	"clipkb/internal/server"
+)
+
+// AppController bridges native OS UI controls with ClipKB's core services.
+type AppController struct {
+	Server   *server.Server
+	OnReload func(*config.Config)
+	OnQuit   func()
+}
+
+// StatsText returns a concise single-line status summary for the native status bar.
+func (c *AppController) StatsText() string {
+	cfg, vault, org, fsCli, _ := c.Server.Snapshot()
+	notes, err := vault.ListNotes()
+	total, inbox := 0, 0
+	if err == nil {
+		total = len(notes)
+		for _, n := range notes {
+			if n.Status == "inbox" {
+				inbox++
+			}
+		}
+	}
+	aiState := "未配置"
+	if org != nil && org.Enabled() {
+		aiState = "已就绪"
+	}
+	fsState := "未启用"
+	if cfg.Feishu.LongConnection && fsCli != nil && fsCli.AppEnabled() {
+		fsState = "长连接中"
+	} else if fsCli != nil && (fsCli.AppEnabled() || fsCli.WebhookEnabled()) {
+		fsState = "已配置"
+	}
+	capState := "已暂停"
+	if cfg.Capture.Enabled {
+		capState = "运行中"
+	}
+	return fmt.Sprintf("总笔记: %d  |  待整理 Inbox: %d  |  划词监听: %s  |  AI: %s  |  飞书: %s",
+		total, inbox, capState, aiState, fsState)
+}
+
+// Search performs full-text / tag / category search across the Obsidian vault.
+func (c *AppController) Search(query, category, tag string) ([]search.Hit, error) {
+	_, vault, _, _, _ := c.Server.Snapshot()
+	notes, err := vault.ListNotes()
+	if err != nil {
+		return nil, err
+	}
+	return search.Search(notes, query, category, tag, 40), nil
+}
+
+// FormatHits renders search hits into a clean, readable plain-text listing for native text controls.
+func FormatHits(hits []search.Hit) string {
+	if len(hits) == 0 {
+		return "暂无匹配的笔记。\r\n\r\n提示：可以在上方输入框直接录入，或在任意窗口鼠标划词后点击“加入个人知识库”。"
+	}
+	var sb strings.Builder
+	for i, h := range hits {
+		n := h.Note
+		tags := ""
+		if len(n.Tags) > 0 {
+			tags = "  #" + strings.Join(n.Tags, " #")
+		}
+		sb.WriteString(fmt.Sprintf("[%d] %s  (%s | %s)%s\r\n", i+1, n.Title, n.Category, n.Status, tags))
+		if n.Summary != "" {
+			sb.WriteString(fmt.Sprintf("    摘要: %s\r\n", n.Summary))
+		}
+		snippet := h.Snippet
+		if snippet == "" {
+			snippet = n.Content
+		}
+		sb.WriteString(fmt.Sprintf("    内容: %s\r\n", snippet))
+		sb.WriteString(fmt.Sprintf("    路径: %s   时间: %s\r\n\r\n", n.RelPath, n.CreatedAt.Format("2006-01-02 15:04")))
+	}
+	return sb.String()
+}
+
+// AddInbox saves a new standalone message into Obsidian Inbox.
+func (c *AppController) AddInbox(content, source string) (*obsidian.Note, error) {
+	if strings.TrimSpace(source) == "" {
+		source = "Native GUI"
+	}
+	return c.Server.AddInboxAndNotify(context.Background(), content, source, nil)
+}
+
+// OrganizeInbox runs AI categorization on all pending inbox notes.
+func (c *AppController) OrganizeInbox() (int, []error) {
+	cfg, vault, org, fsCli, _ := c.Server.Snapshot()
+	if org == nil || !org.Enabled() {
+		return 0, []error{fmt.Errorf("AI 未启用，请先在「设置」标签页配置 AI 接口")}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	return org.OrganizeInbox(ctx, vault, func(n *obsidian.Note) {
+		if fsCli != nil && fsCli.BitableEnabled() && cfg.Feishu.AutoSync {
+			if recID, err := fsCli.SyncNoteToBitable(ctx, n); err == nil && recID != "" {
+				_ = vault.UpdateFeishuRecordID(n, recID)
+			}
+		}
+	})
+}
+
+// SyncFeishu pushes notes to Feishu Bitable or Webhook.
+func (c *AppController) SyncFeishu() (int, error) {
+	_, vault, _, fsCli, _ := c.Server.Snapshot()
+	if fsCli == nil || (!fsCli.BitableEnabled() && !fsCli.WebhookEnabled()) {
+		return 0, fmt.Errorf("飞书未配置，请先在「设置」标签页填写飞书参数")
+	}
+	notes, err := vault.ListNotes()
+	if err != nil {
+		return 0, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	synced := 0
+	for _, n := range notes {
+		if fsCli.BitableEnabled() {
+			recID, err := fsCli.SyncNoteToBitable(ctx, n)
+			if err != nil {
+				continue
+			}
+			if recID != "" && recID != n.FeishuRecordID {
+				_ = vault.UpdateFeishuRecordID(n, recID)
+			}
+			synced++
+		} else if fsCli.WebhookEnabled() && n.Status == "inbox" {
+			if err := fsCli.PushNoteToWebhook(ctx, n); err == nil {
+				synced++
+			}
+		}
+	}
+	return synced, nil
+}
+
+// GetConfig returns a copy of the active configuration.
+func (c *AppController) GetConfig() *config.Config {
+	cfg, _, _, _, _ := c.Server.Snapshot()
+	cp := *cfg
+	return &cp
+}
+
+// SaveConfig validates, persists, and hot-reloads configuration immediately.
+func (c *AppController) SaveConfig(newCfg *config.Config) error {
+	return c.Server.ApplyConfig(newCfg)
+}
+
+// TestAI checks connectivity to an OpenAI-compatible Chat Completions endpoint.
+func (c *AppController) TestAI(aiCfg config.AIConfig) (string, error) {
+	if strings.TrimSpace(aiCfg.BaseURL) == "" || strings.TrimSpace(aiCfg.Model) == "" {
+		return "", fmt.Errorf("请先填写 Base URL 和 Model")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	payload, _ := json.Marshal(map[string]any{
+		"model":      aiCfg.Model,
+		"max_tokens": 16,
+		"messages":   []map[string]string{{"role": "user", "content": "回复OK"}},
+	})
+	endpoint := strings.TrimRight(aiCfg.BaseURL, "/") + "/chat/completions"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if aiCfg.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+aiCfg.APIKey)
+	}
+	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	if err != nil {
+		return "", fmt.Errorf("连接失败: %w", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	return "AI 接口连接成功 (" + aiCfg.Model + ")", nil
+}
+
+// TestFeishu verifies Feishu self-built app credentials or webhook presence.
+func (c *AppController) TestFeishu(fsCfg config.FeishuConfig) (string, error) {
+	cli := feishu.NewClient(fsCfg)
+	if !cli.AppEnabled() && !cli.WebhookEnabled() {
+		return "", fmt.Errorf("请先填写 App ID / App Secret 或群机器人 Webhook URL")
+	}
+	if cli.AppEnabled() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		if _, err := cli.GetTenantAccessToken(ctx); err != nil {
+			return "", fmt.Errorf("飞书应用鉴权失败: %w", err)
+		}
+		return "飞书自建应用鉴权成功！保存后将自动建立长连接。", nil
+	}
+	return "已检测到群机器人 Webhook 地址，保存后即可推送。", nil
+}

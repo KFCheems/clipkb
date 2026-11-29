@@ -255,7 +255,7 @@ func showTrayMenu(hwnd uintptr) {
 	}
 	defer procDestroyMenu.Call(hMenu)
 
-	appendMenuItem(hMenu, mfString, menuOpenWebUI, "🌐 打开本地检索面板")
+	appendMenuItem(hMenu, mfString, menuOpenWebUI, "🪟 打开 ClipKB 主窗口")
 	appendMenuItem(hMenu, mfString, menuCapture, "📥 立即抓取剪贴板入库")
 	appendMenuItem(hMenu, mfString, menuOrganize, "✨ AI 整理 Inbox")
 	appendMenuItem(hMenu, mfString, menuSyncFS, "☁️ 同步笔记到飞书")
