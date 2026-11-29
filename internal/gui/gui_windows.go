@@ -40,6 +40,10 @@ var (
 	procGetWindowTextW      = user32.NewProc("GetWindowTextW")
 	procMessageBoxW         = user32.NewProc("MessageBoxW")
 	procLoadImageW          = user32.NewProc("LoadImageW")
+	procSetProcessDpiAware  = user32.NewProc("SetProcessDPIAware")
+	procSetProcessDpiCtx    = user32.NewProc("SetProcessDpiAwarenessContext")
+	procGetDpiForWindow     = user32.NewProc("GetDpiForWindow")
+	procGetDpiForSystem     = user32.NewProc("GetDpiForSystem")
 	procCreateFontW         = gdi32.NewProc("CreateFontW")
 	procGetModuleHandleW    = kernel32.NewProc("GetModuleHandleW")
 )
@@ -160,6 +164,7 @@ type winControls struct {
 var (
 	winCtrl   *AppController
 	winUI     winControls
+	winDPI    int32 = 96
 	winReg    sync.Once
 	uiTaskMu  sync.Mutex
 	uiTasks   []func()
@@ -175,11 +180,46 @@ func postUI(fn func()) {
 	}
 }
 
+
+func enableHighDPI() {
+	// DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (HANDLE)-4
+	if procSetProcessDpiCtx.Find() == nil {
+		ctxV2 := ^uintptr(3)
+		r, _, _ := procSetProcessDpiCtx.Call(ctxV2)
+		if r != 0 {
+			return
+		}
+	}
+	if procSetProcessDpiAware.Find() == nil {
+		procSetProcessDpiAware.Call()
+	}
+}
+
+func detectDPI(hwnd uintptr) int32 {
+	if hwnd != 0 && procGetDpiForWindow.Find() == nil {
+		if d, _, _ := procGetDpiForWindow.Call(hwnd); d >= 96 {
+			return int32(d)
+		}
+	}
+	if procGetDpiForSystem.Find() == nil {
+		if d, _, _ := procGetDpiForSystem.Call(); d >= 96 {
+			return int32(d)
+		}
+	}
+	return 96
+}
+
+func sc(px int32) int32 {
+	return (px*winDPI + 48) / 96
+}
+
 // RunMainWindow launches the pure-Go Win32 native controls window (zero CGO, zero browser).
 func RunMainWindow(ctx context.Context, ctrl *AppController) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
+	enableHighDPI()
+	winDPI = detectDPI(0)
 	winCtrl = ctrl
 	forceQuit = false
 
@@ -203,7 +243,7 @@ func RunMainWindow(ctx context.Context, ctrl *AppController) {
 		uintptr(unsafe.Pointer(clsName)),
 		uintptr(unsafe.Pointer(title)),
 		wsOverlappedWindow,
-		140, 90, 880, 680,
+		uintptr(sc(120)), uintptr(sc(70)), uintptr(sc(880)), uintptr(sc(680)),
 		0, 0, hInst, 0,
 	)
 	if hwnd == 0 {
@@ -219,9 +259,11 @@ func RunMainWindow(ctx context.Context, ctrl *AppController) {
 			procSendMessageW.Call(hwnd, 0x0080, 1, hIco) // WM_SETICON ICON_BIG
 		}
 	}
+	winDPI = detectDPI(hwnd)
+	fontH := -sc(15)
 	fontName, _ := syscall.UTF16PtrFromString("Microsoft YaHei UI")
 	winUI.font, _, _ = procCreateFontW.Call(
-		uintptr(uint32(0xFFFFFFF1)), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0,
+		uintptr(uint32(fontH)), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, // CLEARTYPE_QUALITY=5
 		uintptr(unsafe.Pointer(fontName)),
 	)
 
@@ -265,7 +307,7 @@ func makeCtrl(parent, hInst uintptr, class, text string, style, exStyle uint32, 
 	hwnd, _, _ := procCreateWindowExW.Call(
 		uintptr(exStyle), uintptr(unsafe.Pointer(c)), uintptr(unsafe.Pointer(t)),
 		uintptr(wsChild|wsVisible|style),
-		uintptr(x), uintptr(y), uintptr(w), uintptr(h),
+		uintptr(sc(x)), uintptr(sc(y)), uintptr(sc(w)), uintptr(sc(h)),
 		parent, uintptr(id), hInst, 0,
 	)
 	if hwnd != 0 && winUI.font != 0 {

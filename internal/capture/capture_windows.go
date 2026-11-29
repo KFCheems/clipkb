@@ -50,6 +50,9 @@ var (
 	procSetTextColor        = gdi32.NewProc("SetTextColor")
 	procCreateSolidBrush    = gdi32.NewProc("CreateSolidBrush")
 	procDeleteObject        = gdi32.NewProc("DeleteObject")
+	procCreateFontW         = gdi32.NewProc("CreateFontW")
+	procSelectObject        = gdi32.NewProc("SelectObject")
+	procGetDpiForSystem     = user32.NewProc("GetDpiForSystem")
 	procGlobalLock          = kernel32.NewProc("GlobalLock")
 	procGlobalUnlock        = kernel32.NewProc("GlobalUnlock")
 	procGetModuleHandleW    = kernel32.NewProc("GetModuleHandleW")
@@ -310,7 +313,7 @@ func showFloatingAddButton(x, y int32, timeout time.Duration) bool {
 		uintptr(unsafe.Pointer(title)),
 		wsPopup|wsBorder,
 		uintptr(x), uintptr(y),
-		78, 26,
+		uintptr(pillScale(82)), uintptr(pillScale(28)),
 		0, 0, hInst, 0,
 	)
 	if hwnd == 0 {
@@ -354,9 +357,20 @@ func floatingWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr 
 
 		procSetBkMode.Call(hdc, transparentBk)
 		procSetTextColor.Call(hdc, 0x00FFFFFF) // White text
+		fontName, _ := syscall.UTF16PtrFromString("Microsoft YaHei UI")
+		fh := -pillScale(13)
+		hFont, _, _ := procCreateFontW.Call(uintptr(uint32(fh)), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(fontName)))
+		var oldFont uintptr
+		if hFont != 0 {
+			oldFont, _, _ = procSelectObject.Call(hdc, hFont)
+		}
 		label, _ := syscall.UTF16FromString("+ 知识库")
-		rc := rect{0, 0, 78, 26}
+		rc := rect{0, 0, pillScale(82), pillScale(28)}
 		procDrawTextW.Call(hdc, uintptr(unsafe.Pointer(&label[0])), uintptr(len(label)-1), uintptr(unsafe.Pointer(&rc)), dtCenter|dtVCenter|dtSingleLine)
+		if hFont != 0 {
+			procSelectObject.Call(hdc, oldFont)
+			procDeleteObject.Call(hFont)
+		}
 		procEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
 		return 0
 	case wmLButtonDown:
@@ -475,4 +489,14 @@ func parseWindowsHotkey(spec string) (uint32, uint32) {
 		mods = modAlt | modShift
 	}
 	return mods, vk
+}
+
+func pillScale(px int32) int32 {
+	var dpi int32 = 96
+	if procGetDpiForSystem.Find() == nil {
+		if d, _, _ := procGetDpiForSystem.Call(); d >= 96 {
+			dpi = int32(d)
+		}
+	}
+	return (px*dpi + 48) / 96
 }
