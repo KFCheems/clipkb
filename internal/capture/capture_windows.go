@@ -13,7 +13,6 @@ import (
 	"time"
 	"unsafe"
 
-	"clipkb/internal/assets"
 )
 
 var (
@@ -59,7 +58,8 @@ var (
 	procDeleteObject        = gdi32.NewProc("DeleteObject")
 	procCreateFontW         = gdi32.NewProc("CreateFontW")
 	procSelectObject        = gdi32.NewProc("SelectObject")
-	procCreateRoundRectRgn  = gdi32.NewProc("CreateRoundRectRgn")
+	procCreateEllipticRgn   = gdi32.NewProc("CreateEllipticRgn")
+	procEllipse             = gdi32.NewProc("Ellipse")
 	procCreatePen           = gdi32.NewProc("CreatePen")
 	procRoundRect           = gdi32.NewProc("RoundRect")
 	procGetDpiForSystem     = user32.NewProc("GetDpiForSystem")
@@ -325,7 +325,7 @@ func showFloatingAddButton(x, y int32, timeout time.Duration) bool {
 		uintptr(unsafe.Pointer(title)),
 		wsPopup,
 		uintptr(x), uintptr(y),
-		uintptr(pillScale(34)), uintptr(pillScale(34)),
+		uintptr(pillScale(30)), uintptr(pillScale(30)),
 		0, 0, hInst, 0,
 	)
 	if hwnd == 0 {
@@ -336,13 +336,12 @@ func showFloatingAddButton(x, y int32, timeout time.Duration) bool {
 	popupClicked[hwnd] = false
 	popupStateMu.Unlock()
 
-	sz := pillScale(34)
-	rad := pillScale(11)
-	rgn, _, _ := procCreateRoundRectRgn.Call(0, 0, uintptr(sz+1), uintptr(sz+1), uintptr(rad*2), uintptr(rad*2))
+	sz := pillScale(30)
+	rgn, _, _ := procCreateEllipticRgn.Call(0, 0, uintptr(sz+1), uintptr(sz+1))
 	if rgn != 0 {
 		procSetWindowRgn.Call(hwnd, rgn, 1)
 	}
-	procSetLayeredAttrs.Call(hwnd, 0, 224, lwaAlpha) // ~88% translucent glass look
+	procSetLayeredAttrs.Call(hwnd, 0, 210, lwaAlpha) // ~88% translucent glass look
 	procSetTimer.Call(hwnd, popupTimerID, uintptr(timeout.Milliseconds()), 0)
 	procSetTimer.Call(hwnd, watchTimerID, 40, 0)
 	procShowWindow.Call(hwnd, swShowNoActive)
@@ -369,27 +368,33 @@ func floatingWndProc(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr 
 	case wmPaint:
 		var ps paintStruct
 		hdc, _, _ := procBeginPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
-		sz := pillScale(34)
-		// Soft translucent indigo glass fill + luminous border
-		brush, _, _ := procCreateSolidBrush.Call(0x00E84B5B) // BGR indigo-violet
-		pen, _, _ := procCreatePen.Call(0, 1, 0x00FFFFFF)
+		sz := pillScale(30)
+		// Sleek dark-glass circle with crisp white rim
+		brush, _, _ := procCreateSolidBrush.Call(0x00523B2B) // BGR frosted slate-indigo
+		pen, _, _ := procCreatePen.Call(0, 1, 0x00E8E8FF)
 		oldB, _, _ := procSelectObject.Call(hdc, brush)
 		oldP, _, _ := procSelectObject.Call(hdc, pen)
-		rad := pillScale(11)
-		procRoundRect.Call(hdc, 0, 0, uintptr(sz), uintptr(sz), uintptr(rad*2), uintptr(rad*2))
+		procEllipse.Call(hdc, 0, 0, uintptr(sz), uintptr(sz))
 		procSelectObject.Call(hdc, oldB)
 		procSelectObject.Call(hdc, oldP)
 		procDeleteObject.Call(brush)
 		procDeleteObject.Call(pen)
 
-		if icoPath := assets.EnsureIconICOFile(); icoPath != "" {
-			p, _ := syscall.UTF16PtrFromString(icoPath)
-			icoSz := pillScale(24)
-			if hIco, _, _ := procLoadImageW.Call(0, uintptr(unsafe.Pointer(p)), 1, uintptr(icoSz), uintptr(icoSz), 0x0010); hIco != 0 {
-				off := (sz - icoSz) / 2
-				procDrawIconEx.Call(hdc, uintptr(off), uintptr(off), hIco, uintptr(icoSz), uintptr(icoSz), 0, 0, 0x0003)
-				procDestroyIcon.Call(hIco)
-			}
+		procSetBkMode.Call(hdc, transparentBk)
+		procSetTextColor.Call(hdc, 0x00FFFFFF)
+		fontName, _ := syscall.UTF16PtrFromString("Segoe UI Symbol")
+		fh := -pillScale(16)
+		hFont, _, _ := procCreateFontW.Call(uintptr(uint32(fh)), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(fontName)))
+		var oldFont uintptr
+		if hFont != 0 {
+			oldFont, _, _ = procSelectObject.Call(hdc, hFont)
+		}
+		sym, _ := syscall.UTF16FromString("✦")
+		rc := rect{0, 0, sz, sz}
+		procDrawTextW.Call(hdc, uintptr(unsafe.Pointer(&sym[0])), uintptr(len(sym)-1), uintptr(unsafe.Pointer(&rc)), dtCenter|dtVCenter|dtSingleLine)
+		if hFont != 0 {
+			procSelectObject.Call(hdc, oldFont)
+			procDeleteObject.Call(hFont)
 		}
 		procEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
 		return 0

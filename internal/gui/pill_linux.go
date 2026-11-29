@@ -89,89 +89,74 @@ static void draw_rounded_rect(cairo_t *cr, double x, double y, double w, double 
 }
 
 static gboolean on_pill_draw(GtkWidget *w, cairo_t *cr, gpointer data) {
-	// Clear to fully transparent background
 	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
 	cairo_set_source_rgba(cr, 0, 0, 0, 0);
 	cairo_paint(cr);
 	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 
-	double size = 34.0;
-	double pad = 2.0;
-	double box = size - pad * 2.0;
-	double radius = 11.0;
+	double cx = 15.0, cy = 15.0, r = 13.0;
 
-	// Subtle ambient shadow
-	draw_rounded_rect(cr, pad, pad + 1.2, box, box, radius);
-	cairo_set_source_rgba(cr, 0.05, 0.08, 0.22, 0.28);
+	// Subtle ambient drop shadow
+	cairo_arc(cr, cx, cy + 1.0, r, 0, 2.0 * M_PI);
+	cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.24);
 	cairo_fill(cr);
 
-	// Translucent glossy glass body gradient
-	draw_rounded_rect(cr, pad, pad, box, box, radius);
-	cairo_pattern_t *bg = cairo_pattern_create_linear(pad, pad, pad + box, pad + box);
+	// Circular frosted translucent glass fill (works cleanly on both light & dark apps)
+	cairo_arc(cr, cx, cy, r, 0, 2.0 * M_PI);
+	cairo_pattern_t *bg = cairo_pattern_create_linear(cx - r, cy - r, cx + r, cy + r);
 	if (pill_saved) {
-		cairo_pattern_add_color_stop_rgba(bg, 0.0, 0.06, 0.76, 0.52, 0.92);
+		cairo_pattern_add_color_stop_rgba(bg, 0.0, 0.06, 0.76, 0.52, 0.90);
 		cairo_pattern_add_color_stop_rgba(bg, 1.0, 0.02, 0.59, 0.41, 0.92);
 	} else if (pill_hovered) {
-		cairo_pattern_add_color_stop_rgba(bg, 0.0, 0.34, 0.48, 0.99, 0.92);
-		cairo_pattern_add_color_stop_rgba(bg, 1.0, 0.52, 0.36, 0.96, 0.94);
+		cairo_pattern_add_color_stop_rgba(bg, 0.0, 0.32, 0.46, 0.98, 0.88);
+		cairo_pattern_add_color_stop_rgba(bg, 1.0, 0.48, 0.34, 0.95, 0.90);
 	} else {
-		cairo_pattern_add_color_stop_rgba(bg, 0.0, 0.25, 0.39, 0.92, 0.82);
-		cairo_pattern_add_color_stop_rgba(bg, 1.0, 0.45, 0.30, 0.91, 0.86);
+		cairo_pattern_add_color_stop_rgba(bg, 0.0, 0.14, 0.19, 0.31, 0.72);
+		cairo_pattern_add_color_stop_rgba(bg, 1.0, 0.22, 0.27, 0.44, 0.76);
 	}
 	cairo_set_source(cr, bg);
 	cairo_fill_preserve(cr);
 	cairo_pattern_destroy(bg);
 
-	// Top glossy light sheen (modern glass reflection)
+	// Soft top glass sheen
 	cairo_save(cr);
 	cairo_clip(cr);
-	cairo_pattern_t *sheen = cairo_pattern_create_linear(0, pad, 0, pad + box * 0.58);
-	cairo_pattern_add_color_stop_rgba(sheen, 0.0, 1.0, 1.0, 1.0, 0.36);
+	cairo_pattern_t *sheen = cairo_pattern_create_linear(0, cy - r, 0, cy + 2.0);
+	cairo_pattern_add_color_stop_rgba(sheen, 0.0, 1.0, 1.0, 1.0, 0.34);
 	cairo_pattern_add_color_stop_rgba(sheen, 1.0, 1.0, 1.0, 1.0, 0.0);
 	cairo_set_source(cr, sheen);
-	cairo_rectangle(cr, pad, pad, box, box * 0.58);
+	cairo_rectangle(cr, cx - r, cy - r, r * 2.0, r + 2.0);
 	cairo_fill(cr);
 	cairo_pattern_destroy(sheen);
 	cairo_restore(cr);
 
-	// Luminous translucent glass rim
-	draw_rounded_rect(cr, pad + 0.5, pad + 0.5, box - 1.0, box - 1.0, radius - 0.5);
-	cairo_set_line_width(cr, 1.1);
-	cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, pill_hovered ? 0.72 : 0.48);
+	// Crisp thin luminous ring
+	cairo_arc(cr, cx, cy, r - 0.5, 0, 2.0 * M_PI);
+	cairo_set_line_width(cr, 1.0);
+	cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, pill_hovered ? 0.78 : 0.46);
 	cairo_stroke(cr);
 
-	// Foreground crisp white symbol: Bookmark Logo or Checkmark
+	// Minimalist white symbol: crisp 4-point spark (✦) or checkmark (✓)
 	cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.96);
 	if (pill_saved) {
-		cairo_set_line_width(cr, 2.4);
+		cairo_set_line_width(cr, 2.2);
 		cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
 		cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-		cairo_move_to(cr, 11.0, 17.5);
-		cairo_line_to(cr, 15.2, 21.8);
-		cairo_line_to(cr, 23.2, 12.8);
+		cairo_move_to(cr, 10.2, 15.4);
+		cairo_line_to(cr, 13.6, 18.8);
+		cairo_line_to(cr, 20.2, 11.4);
 		cairo_stroke(cr);
 	} else {
-		// Clean rounded bookmark logo with knowledge lines
-		cairo_move_to(cr, 12.2, 9.6);
-		cairo_line_to(cr, 21.8, 9.6);
-		cairo_curve_to(cr, 22.8, 9.6, 23.2, 10.1, 23.2, 11.0);
-		cairo_line_to(cr, 23.2, 24.4);
-		cairo_line_to(cr, 17.0, 20.6);
-		cairo_line_to(cr, 10.8, 24.4);
-		cairo_line_to(cr, 10.8, 11.0);
-		cairo_curve_to(cr, 10.8, 10.1, 11.2, 9.6, 12.2, 9.6);
+		// Sleek 4-point star/spark emblem
+		double s = 7.4;
+		double k = 1.6;
+		cairo_move_to(cr, cx, cy - s);
+		cairo_curve_to(cr, cx + k*0.35, cy - k, cx + k, cy - k*0.35, cx + s, cy);
+		cairo_curve_to(cr, cx + k, cy + k*0.35, cx + k*0.35, cy + k, cx, cy + s);
+		cairo_curve_to(cr, cx - k*0.35, cy + k, cx - k, cy + k*0.35, cx - s, cy);
+		cairo_curve_to(cr, cx - k, cy - k*0.35, cx - k*0.35, cy - k, cx, cy - s);
 		cairo_close_path(cr);
 		cairo_fill(cr);
-
-		// Two crisp translucent accent lines inside bookmark
-		cairo_set_source_rgba(cr, 0.28, 0.36, 0.88, 0.88);
-		cairo_set_line_width(cr, 1.5);
-		cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-		cairo_move_to(cr, 13.8, 13.6);
-		cairo_line_to(cr, 20.2, 13.6);
-		cairo_move_to(cr, 13.8, 16.6);
-		cairo_line_to(cr, 18.4, 16.6);
-		cairo_stroke(cr);
 	}
 	return FALSE;
 }
@@ -224,7 +209,7 @@ static void ensure_pill_created() {
 	}
 
 	pill_area = gtk_drawing_area_new();
-	gtk_widget_set_size_request(pill_area, 34, 34);
+	gtk_widget_set_size_request(pill_area, 30, 30);
 	gtk_widget_add_events(pill_area, GDK_BUTTON_PRESS_MASK | GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK);
 	gtk_widget_set_tooltip_text(pill_area, "加入个人知识库 Inbox");
 	g_signal_connect(pill_area, "draw", G_CALLBACK(on_pill_draw), NULL);
