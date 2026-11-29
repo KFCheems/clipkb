@@ -9,6 +9,8 @@ import (
 	"sync"
 	"syscall"
 	"unsafe"
+
+	"clipkb/internal/notify"
 )
 
 var (
@@ -47,11 +49,14 @@ const (
 	wmNull          = 0x0000
 
 	nimAdd    = 0x00000000
+	nimModify = 0x00000001
 	nimDelete = 0x00000002
 
 	nifMessage = 0x00000001
 	nifIcon    = 0x00000002
 	nifTip     = 0x00000004
+	nifInfo    = 0x00000010
+	niifInfo   = 0x00000001
 
 	idiApplication = 32512
 
@@ -168,6 +173,20 @@ func Start(ctx context.Context, cb Callbacks) {
 	copy(nid.SzTip[:], tip)
 
 	procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
+	notify.RegisterWindowsHandler(func(title, body string) {
+		n := notifyIconDataW{
+			CbSize:      uint32(unsafe.Sizeof(notifyIconDataW{})),
+			Hwnd:        hwnd,
+			UID:         1,
+			UFlags:      nifInfo,
+			DwInfoFlags: niifInfo,
+		}
+		t16, _ := syscall.UTF16FromString(title)
+		b16, _ := syscall.UTF16FromString(body)
+		copy(n.SzInfoTitle[:], t16)
+		copy(n.SzInfo[:], b16)
+		procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&n)))
+	})
 	defer procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&nid)))
 	log.Printf("[tray/windows] Windows 系统托盘图标与右键菜单已启动")
 

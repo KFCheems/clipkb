@@ -20,6 +20,7 @@ import (
 	"clipkb/internal/config"
 	"clipkb/internal/feishu"
 	"clipkb/internal/gui"
+	"clipkb/internal/notify"
 	"clipkb/internal/obsidian"
 	"clipkb/internal/search"
 	"clipkb/internal/server"
@@ -183,6 +184,9 @@ func (m *workerManager) Restart(cfg *config.Config) {
 					})
 					if count > 0 || len(errs) > 0 {
 						log.Printf("[ai] 定时整理完成: 归档 %d 条, 失败 %d 条", count, len(errs))
+						if count > 0 {
+							notify.Send("✨ AI 定时整理完成", fmt.Sprintf("已自动归档 %d 条 Inbox 笔记", count))
+						}
 					}
 				}
 			}
@@ -238,11 +242,13 @@ func runDaemon(args []string) {
 				}
 			})
 			log.Printf("[tray] AI 整理完成: 归档 %d 条, 失败 %d 条", count, len(errs))
+			notify.Send("✨ AI 整理完成", fmt.Sprintf("成功归档 %d 条笔记（失败 %d 条）", count, len(errs)))
 		},
 		SyncFeishu: func() {
 			_, v, _, f, _ := srv.Snapshot()
 			synced := syncAllToFeishu(ctx, v, f)
 			log.Printf("[tray] 飞书同步完成: 共处理 %d 条", synced)
+			notify.Send("☁️ 飞书同步完成", fmt.Sprintf("已同步 %d 条笔记", synced))
 		},
 		Quit: func() {
 			stop()

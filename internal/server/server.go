@@ -18,6 +18,7 @@ import (
 	"clipkb/internal/ai"
 	"clipkb/internal/config"
 	"clipkb/internal/feishu"
+	"clipkb/internal/notify"
 	"clipkb/internal/obsidian"
 	"clipkb/internal/search"
 )
@@ -137,6 +138,7 @@ func (s *Server) AddInboxAndNotify(ctx context.Context, content, source string, 
 	if err != nil {
 		return nil, err
 	}
+	notify.Send("📥 已存入知识库 Inbox", note.Title)
 	go s.syncNewNoteAsync(note)
 	return note, nil
 }

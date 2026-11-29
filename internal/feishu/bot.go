@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"clipkb/internal/ai"
+	"clipkb/internal/notify"
 	"clipkb/internal/obsidian"
 	"clipkb/internal/search"
 )
@@ -203,6 +204,7 @@ func (b *BotHandler) handleUserText(msgID, text string) {
 		_ = b.client.ReplyText(ctx, msgID, "写入知识库失败："+err.Error())
 		return
 	}
+	notify.Send("📥 飞书消息已存入 Inbox", note.Title)
 
 	if b.client.BitableEnabled() && b.client.cfg.AutoSync {
 		if recID, err := b.client.SyncNoteToBitable(ctx, note); err == nil && recID != "" {
