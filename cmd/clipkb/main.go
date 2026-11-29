@@ -396,6 +396,18 @@ func syncAllToFeishu(ctx context.Context, vault *obsidian.Vault, fsCli *feishu.C
 	}
 	synced := 0
 	for _, n := range notes {
+		if fsCli.CLIEnabled() && !fsCli.WikiEnabled() {
+			if nt, docID, created, err := fsCli.SyncNoteViaCLI(ctx, n); err != nil {
+				log.Printf("通过 CLI 同步知识库 %s 失败: %v", n.ID, err)
+			} else {
+				if docID != "" && (nt != n.FeishuWikiNode || docID != n.FeishuDocID) {
+					_ = vault.UpdateFeishuWikiInfo(n, nt, docID)
+				}
+				if created {
+					synced++
+				}
+			}
+		}
 		if fsCli.WikiEnabled() {
 			if nt, docID, created, err := fsCli.SyncNoteToWiki(ctx, n); err != nil {
 				log.Printf("同步知识库 %s 失败: %v", n.ID, err)

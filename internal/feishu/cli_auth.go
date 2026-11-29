@@ -32,6 +32,33 @@ func (c *Client) CLIEnabled() bool {
 	return c.cfg.UseCLI
 }
 
+// larkCLICommand builds an exec.Cmd for lark-cli; on Windows, if bin is an npm .cmd wrapper
+// and node_modules/@larksuite/cli/scripts/run.js exists, it invokes node directly to bypass
+// cmd.exe metacharacter (<, >, |) and GBK code-page mangling of Chinese arguments.
+func larkCLICommand(ctx context.Context, bin string, args ...string) *exec.Cmd {
+	if runtime.GOOS == "windows" {
+		lower := strings.ToLower(bin)
+		if strings.HasSuffix(lower, ".cmd") || strings.HasSuffix(lower, ".bat") {
+			runJS := filepath.Join(filepath.Dir(bin), "node_modules", "@larksuite", "cli", "scripts", "run.js")
+			if _, err := os.Stat(runJS); err == nil {
+				nodeBin := filepath.Join(filepath.Dir(bin), "node.exe")
+				if _, err := os.Stat(nodeBin); err != nil {
+					if p, lErr := exec.LookPath("node"); lErr == nil {
+						nodeBin = p
+					} else {
+						nodeBin = ""
+					}
+				}
+				if nodeBin != "" {
+					fullArgs := append([]string{runJS}, args...)
+					return exec.CommandContext(ctx, nodeBin, fullArgs...)
+				}
+			}
+		}
+	}
+	return exec.CommandContext(ctx, bin, args...)
+}
+
 // FindLarkCLI locates the lark-cli binary on Linux or Windows.
 func FindLarkCLI() (string, error) {
 	if p, err := exec.LookPath("lark-cli"); err == nil {
@@ -143,7 +170,7 @@ func GetCLIAuthStatus(ctx context.Context) (*CLIStatus, error) {
 	}
 	cCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(cCtx, bin, "auth", "status")
+	cmd := larkCLICommand(cCtx, bin, "auth", "status")
 	out, err := cmd.CombinedOutput()
 	if err != nil && len(out) == 0 {
 		return nil, fmt.Errorf("执行 lark-cli auth status 失败: %w", err)
@@ -186,7 +213,7 @@ func runInteractiveAuthCmd(ctx context.Context, bin string, args []string, onSta
 	cCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
 
-	cmd := exec.CommandContext(cCtx, bin, args...)
+	cmd := larkCLICommand(cCtx, bin, args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -227,44 +254,213 @@ func runInteractiveAuthCmd(ctx context.Context, bin string, args []string, onSta
 	return cmd.Wait()
 }
 
-// SyncNoteViaCLI creates a Feishu cloud document from an organized Markdown note using lark-cli.
-func (c *Client) SyncNoteViaCLI(ctx context.Context, note *obsidian.Note) (string, error) {
-	if note.FeishuDocID != "" {
-		return note.FeishuDocID, nil
+// SyncNoteViaCLI syncs an organized Markdown note into the user's Feishu Wiki (auto-creating
+// a category folder node under my_library or configured wiki_space_id) using lark-cli --as user,
+// passing Markdown via stdin (`--content -`) so Windows cmd.exe never mangles special characters.
+// Returns (nodeToken, docID, createdNew, error).
+func (c *Client) SyncNoteViaCLI(ctx context.Context, note *obsidian.Note) (string, string, bool, error) {
+	if note.FeishuDocID != "" && note.FeishuWikiNode != "" {
+		return note.FeishuWikiNode, note.FeishuDocID, false, nil
 	}
 	bin, err := FindLarkCLI()
 	if err != nil {
-		return "", err
+		return "", "", false, err
 	}
 
+	spaceID := strings.TrimSpace(c.cfg.WikiSpaceID)
+	if spaceID == "" {
+		spaceID = "my_library"
+	}
+
+	catName := strings.TrimSpace(note.Category)
+	if catName == "" || catName == "." || catName == "Root" {
+		catName = "未分类"
+	}
+
+	// 1. Ensure category folder node exists in the user's Feishu Wiki
+	catNodeToken, err := c.ensureCLIWikiCategoryNode(ctx, bin, spaceID, catName)
+	if err == nil && catNodeToken != "" {
+		// 2. Avoid duplicating a doc with the exact same title under this category
+		if children, lErr := listCLIWikiNodes(ctx, bin, spaceID, catNodeToken); lErr == nil {
+			for _, ch := range children {
+				if strings.EqualFold(strings.TrimSpace(ch.Title), strings.TrimSpace(note.Title)) && ch.NodeToken != "" {
+					docID := ch.ObjToken
+					if docID == "" {
+						docID = ch.NodeToken
+					}
+					return ch.NodeToken, docID, false, nil
+				}
+			}
+		}
+	}
+
+	// 3. Build Markdown body (with <title> on line 1, fed via stdin so Windows never mangles < > |)
 	var md strings.Builder
-	md.WriteString(fmt.Sprintf("<title>[%s] %s</title>\n", note.Category, note.Title))
-	md.WriteString(fmt.Sprintf("> 分类：%s | 时间：%s", note.Category, note.CreatedAt.Format("2006-01-02 15:04")))
+	title := strings.TrimSpace(note.Title)
+	if title == "" {
+		title = note.ID
+	}
+	md.WriteString(fmt.Sprintf("<title>%s</title>\n", title))
+	md.WriteString(fmt.Sprintf("> 分类：%s | 时间：%s", catName, note.CreatedAt.Format("2006-01-02 15:04")))
 	if len(note.Tags) > 0 {
 		md.WriteString(" | 标签：#" + strings.Join(note.Tags, " #"))
 	}
+	if note.Source != "" {
+		md.WriteString(" | 来源：" + note.Source)
+	}
 	md.WriteString("\n\n")
-	if note.Summary != "" {
-		md.WriteString("## AI 摘要\n\n" + note.Summary + "\n\n")
+	if strings.TrimSpace(note.Summary) != "" {
+		md.WriteString("## AI 摘要\n\n" + strings.TrimSpace(note.Summary) + "\n\n")
 	}
 	md.WriteString("## 正文记录\n\n" + note.Content + "\n")
 
-	cCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	args := []string{"docs", "+create", "--as", "user", "--doc-format", "markdown", "--content", "-"}
+	if catNodeToken != "" {
+		args = append(args, "--parent-token", catNodeToken)
+	} else {
+		args = append(args, "--parent-position", "my_library")
+	}
+
+	cCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(cCtx, bin, "docs", "+create", "--doc-format", "markdown", "--content", md.String())
+	cmd := larkCLICommand(cCtx, bin, args...)
+	cmd.Stdin = strings.NewReader(md.String())
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("lark-cli 创建云文档失败: %v (%s)", err, strings.TrimSpace(out.String()))
+		return "", "", false, fmt.Errorf("lark-cli 创建云文档失败: %v (%s)", err, firstLine(strings.TrimSpace(out.String()), 240))
 	}
 
-	// Best-effort extract doc token from CLI output
 	raw := strings.TrimSpace(out.String())
-	if raw == "" {
-		return "cli_doc_" + note.ID, nil
+	nodeTok, docID := parseCLICreateOutput(raw)
+	if docID == "" {
+		docID = "cli_doc_" + note.ID
 	}
-	return "cli:" + firstLine(raw, 64), nil
+	if nodeTok == "" {
+		nodeTok = docID
+	}
+	return nodeTok, docID, true, nil
+}
+
+func (c *Client) ensureCLIWikiCategoryNode(ctx context.Context, bin, spaceID, category string) (string, error) {
+	cacheKey := "cli:" + spaceID
+	wikiCacheMu.Lock()
+	if m, ok := wikiCatNodes[cacheKey]; ok {
+		if tok, exists := m[category]; exists && tok != "" {
+			wikiCacheMu.Unlock()
+			return tok, nil
+		}
+	}
+	wikiCacheMu.Unlock()
+
+	nodes, err := listCLIWikiNodes(ctx, bin, spaceID, "")
+	if err != nil {
+		return "", err
+	}
+
+	wikiCacheMu.Lock()
+	if wikiCatNodes[cacheKey] == nil {
+		wikiCatNodes[cacheKey] = make(map[string]string)
+	}
+	for _, n := range nodes {
+		wikiCatNodes[cacheKey][strings.TrimSpace(n.Title)] = n.NodeToken
+	}
+	if tok, ok := wikiCatNodes[cacheKey][category]; ok && tok != "" {
+		wikiCacheMu.Unlock()
+		return tok, nil
+	}
+	wikiCacheMu.Unlock()
+
+	cCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := larkCLICommand(cCtx, bin, "wiki", "+node-create", "--as", "user", "--space-id", spaceID, "--title", category, "--format", "json")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("lark-cli 创建分类节点 [%s] 失败: %v (%s)", category, err, firstLine(strings.TrimSpace(string(out)), 200))
+	}
+	nodeTok, _ := parseCLICreateOutput(strings.TrimSpace(string(out)))
+	if nodeTok == "" {
+		return "", fmt.Errorf("lark-cli 创建分类节点未返回 node_token")
+	}
+	wikiCacheMu.Lock()
+	wikiCatNodes[cacheKey][category] = nodeTok
+	wikiCacheMu.Unlock()
+	return nodeTok, nil
+}
+
+func listCLIWikiNodes(ctx context.Context, bin, spaceID, parentNodeToken string) ([]wikiNode, error) {
+	cCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	args := []string{"wiki", "+node-list", "--as", "user", "--space-id", spaceID, "--format", "json"}
+	if parentNodeToken != "" {
+		args = append(args, "--parent-node-token", parentNodeToken)
+	}
+	cmd := larkCLICommand(cCtx, bin, args...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("lark-cli 查询知识库节点失败: %v (%s)", err, firstLine(strings.TrimSpace(string(out)), 200))
+	}
+	raw := strings.TrimSpace(string(out))
+	start := strings.Index(raw, "{")
+	end := strings.LastIndex(raw, "}")
+	if start < 0 || end <= start {
+		return nil, fmt.Errorf("lark-cli 输出非 JSON")
+	}
+	var parsed struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Nodes []wikiNode `json:"nodes"`
+			Items []wikiNode `json:"items"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(raw[start:end+1]), &parsed); err != nil {
+		return nil, err
+	}
+	if len(parsed.Data.Nodes) > 0 {
+		return parsed.Data.Nodes, nil
+	}
+	return parsed.Data.Items, nil
+}
+
+func parseCLICreateOutput(raw string) (nodeToken, docID string) {
+	start := strings.Index(raw, "{")
+	end := strings.LastIndex(raw, "}")
+	if start < 0 || end <= start {
+		return "", ""
+	}
+	var m map[string]any
+	if json.Unmarshal([]byte(raw[start:end+1]), &m) != nil {
+		return "", ""
+	}
+	var walk func(any)
+	walk = func(v any) {
+		switch tv := v.(type) {
+		case map[string]any:
+			for k, val := range tv {
+				if s, ok := val.(string); ok && s != "" {
+					switch strings.ToLower(k) {
+					case "node_token", "nodetoken":
+						if nodeToken == "" {
+							nodeToken = s
+						}
+					case "obj_token", "doc_token", "document_id", "doc_id", "doctoken", "documentid":
+						if docID == "" {
+							docID = s
+						}
+					}
+				} else {
+					walk(val)
+				}
+			}
+		case []any:
+			for _, item := range tv {
+				walk(item)
+			}
+		}
+	}
+	walk(m)
+	return nodeToken, docID
 }
 
 func hasLocalCLIConfig() bool {

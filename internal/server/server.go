@@ -409,6 +409,11 @@ func (s *Server) handleOrganize(w http.ResponseWriter, r *http.Request) {
 
 	count, errs := org.OrganizeInbox(r.Context(), vault, func(n *obsidian.Note) {
 		if fsCli != nil && cfg.Feishu.AutoSync {
+			if fsCli.CLIEnabled() && !fsCli.WikiEnabled() {
+				if nt, docID, _, err := fsCli.SyncNoteViaCLI(r.Context(), n); err == nil && docID != "" {
+					_ = vault.UpdateFeishuWikiInfo(n, nt, docID)
+				}
+			}
 			if fsCli.WikiEnabled() {
 				if nt, docID, _, err := fsCli.SyncNoteToWiki(r.Context(), n); err == nil && nt != "" {
 					_ = vault.UpdateFeishuWikiInfo(n, nt, docID)
@@ -440,8 +445,8 @@ func (s *Server) handleFeishuSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, vault, _, fsCli, _ := s.Snapshot()
-	if fsCli == nil || (!fsCli.BitableEnabled() && !fsCli.WebhookEnabled()) {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "飞书同步未配置，请先在「设置」页面填写飞书参数"})
+	if fsCli == nil || (!fsCli.CLIEnabled() && !fsCli.WikiEnabled() && !fsCli.BitableEnabled() && !fsCli.WebhookEnabled()) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "飞书同步未配置，请先在「设置」页面填写飞书参数或完成一键授权"})
 		return
 	}
 	notes, err := vault.ListOrganized()
@@ -452,6 +457,32 @@ func (s *Server) handleFeishuSync(w http.ResponseWriter, r *http.Request) {
 	synced := 0
 	var errMsgs []string
 	for _, n := range notes {
+		if fsCli.CLIEnabled() && !fsCli.WikiEnabled() {
+			nt, docID, created, err := fsCli.SyncNoteViaCLI(r.Context(), n)
+			if err != nil {
+				errMsgs = append(errMsgs, n.ID+": "+err.Error())
+				continue
+			}
+			if docID != "" && (nt != n.FeishuWikiNode || docID != n.FeishuDocID) {
+				_ = vault.UpdateFeishuWikiInfo(n, nt, docID)
+			}
+			if created {
+				synced++
+			}
+		}
+		if fsCli.WikiEnabled() {
+			nt, docID, created, err := fsCli.SyncNoteToWiki(r.Context(), n)
+			if err != nil {
+				errMsgs = append(errMsgs, n.ID+": "+err.Error())
+				continue
+			}
+			if nt != "" && (nt != n.FeishuWikiNode || docID != n.FeishuDocID) {
+				_ = vault.UpdateFeishuWikiInfo(n, nt, docID)
+			}
+			if created {
+				synced++
+			}
+		}
 		if fsCli.BitableEnabled() {
 			recID, err := fsCli.SyncNoteToBitable(r.Context(), n)
 			if err != nil {

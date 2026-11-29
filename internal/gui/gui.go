@@ -120,8 +120,8 @@ func (c *AppController) OrganizeInbox() (int, []error) {
 		}
 		if fsCli != nil && cfg.Feishu.AutoSync {
 			if fsCli.CLIEnabled() && !fsCli.WikiEnabled() {
-				if docID, err := fsCli.SyncNoteViaCLI(ctx, n); err == nil && docID != "" {
-					_ = vault.UpdateFeishuWikiInfo(n, "cli", docID)
+				if nt, docID, _, err := fsCli.SyncNoteViaCLI(ctx, n); err == nil && docID != "" {
+					_ = vault.UpdateFeishuWikiInfo(n, nt, docID)
 				}
 			}
 			if fsCli.WikiEnabled() {
@@ -169,8 +169,14 @@ func (c *AppController) SyncFeishu() (int, error) {
 		}
 		for _, n := range notes {
 			if fsCli.CLIEnabled() && !fsCli.WikiEnabled() {
-				if docID, err := fsCli.SyncNoteViaCLI(ctx, n); err == nil && docID != "" && docID != n.FeishuDocID {
-					_ = vault.UpdateFeishuWikiInfo(n, "cli", docID)
+				nt, docID, created, err := fsCli.SyncNoteViaCLI(ctx, n)
+				if err != nil {
+					return synced, err
+				}
+				if docID != "" && (nt != n.FeishuWikiNode || docID != n.FeishuDocID) {
+					_ = vault.UpdateFeishuWikiInfo(n, nt, docID)
+				}
+				if created {
 					synced++
 				}
 			}
