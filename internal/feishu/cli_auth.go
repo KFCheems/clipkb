@@ -104,13 +104,16 @@ func RunCLIAutoConnect(ctx context.Context, onStatus func(string)) (*CLIAuthResu
 		}
 	}
 
-	// Step 2: Run `lark-cli auth login --recommend` if user OAuth is missing
+	// Step 2: Run `lark-cli auth login` for the exact domains ClipKB uses;
+	// note lark-cli may exit with code 3 when optional scopes are partially granted even though login succeeded!
 	if st == nil || !st.UserReady {
 		if onStatus != nil {
 			onStatus("正在请求飞书个人 OAuth 授权，请在弹出的浏览器中点击同意...")
 		}
-		if err := runInteractiveAuthCmd(ctx, bin, []string{"auth", "login", "--recommend"}, onStatus); err != nil {
-			return nil, fmt.Errorf("飞书 OAuth 授权未完成: %w", err)
+		if err := runInteractiveAuthCmd(ctx, bin, []string{"auth", "login", "--domain", "wiki,docs,drive,im,base"}, onStatus); err != nil {
+			if stCheck, sErr := GetCLIAuthStatus(ctx); sErr != nil || !stCheck.UserReady {
+				return nil, fmt.Errorf("飞书 OAuth 授权未完成: %w", err)
+			}
 		}
 	}
 
