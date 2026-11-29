@@ -4,7 +4,7 @@ After=graphical-session.target network-online.target
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/clipkb run -c %h/.config/clipkb/config.json
+ExecStart=%h/.local/bin/clipkb run --no-browser
 Restart=on-failure
 RestartSec=3
 

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -27,9 +28,10 @@ import (
 )
 
 func main() {
+	// Zero-argument launch (e.g. double-clicking the executable) directly starts the GUI daemon!
 	if len(os.Args) < 2 {
-		printUsage()
-		os.Exit(0)
+		runDaemon(nil)
+		return
 	}
 
 	cmd := os.Args[1]
@@ -53,6 +55,11 @@ func main() {
 	case "-h", "--help", "help":
 		printUsage()
 	default:
+		// If flags are passed directly without subcommand (e.g. clipkb --no-browser), treat as run.
+		if strings.HasPrefix(cmd, "-") {
+			runDaemon(os.Args[1:])
+			return
+		}
 		fmt.Fprintf(os.Stderr, "未知命令: %s\n\n", cmd)
 		printUsage()
 		os.Exit(1)
@@ -74,13 +81,13 @@ func printUsage() {
 	fmt.Println(`ClipKB — 跨平台个人知识库划词收集与 AI 整理工具 (Obsidian + 飞书)
 
 用法:
-  clipkb init        [-c config.json]          生成默认配置文件
-  clipkb run         [-c config.json]          启动常驻服务（划词弹窗 + Windows托盘 + Web控制台 + 飞书长连接/回调 + AI定时整理）
-  clipkb capture     [-c config.json]          立即抓取当前鼠标选区/剪贴板存入 Inbox（适合绑定系统快捷键）
-  clipkb add         [-c config.json] [-s 来源] <内容>  命令行直接录入一条消息到 Inbox（支持 stdin 管道）
-  clipkb search      [-c config.json] <关键词>  在终端快速全文检索 Obsidian 知识库
-  clipkb organize    [-c config.json]          立即调用 AI 分类整理 00-Inbox 中的所有笔记
-  clipkb sync-feishu [-c config.json]          手动将知识库同步到飞书多维表格/群机器人`)
+  clipkb             [--no-browser] [-c config.json]  直接启动并打开图形化控制台（推荐，双击即可运行）
+  clipkb run         [--no-browser] [-c config.json]  同上（systemd 后台自启可加 --no-browser）
+  clipkb capture     [-c config.json]                 立即抓取当前鼠标选区/剪贴板存入 Inbox
+  clipkb add         [-c config.json] [-s 来源] <内容> 命令行直接录入一条消息到 Inbox
+  clipkb search      [-c config.json] <关键词>         在终端快速全文检索 Obsidian 知识库
+  clipkb organize    [-c config.json]                 立即调用 AI 分类整理 00-Inbox
+  clipkb sync-feishu [-c config.json]                 手动同步到飞书多维表格/群机器人`)
 }
 
 func loadApp(cfgPath string) (*config.Config, *obsidian.Vault, *ai.Organizer, *feishu.Client, *server.Server) {
@@ -94,7 +101,7 @@ func loadApp(cfgPath string) (*config.Config, *obsidian.Vault, *ai.Organizer, *f
 	}
 	org := ai.NewOrganizer(cfg.AI)
 	fsCli := feishu.NewClient(cfg.Feishu)
-	srv := server.New(cfg, vault, org, fsCli)
+	srv := server.New(cfgPath, cfg, vault, org, fsCli)
 	return cfg, vault, org, fsCli, srv
 }
 
@@ -107,20 +114,29 @@ func runInit(args []string) {
 	if err := config.Save(*cfgPath, cfg); err != nil {
 		log.Fatalf("生成配置失败: %v", err)
 	}
-	fmt.Printf("✓ 已生成默认配置文件: %s\n请按需修改 obsidian.vault_path、ai 与 feishu 配置。\n", *cfgPath)
+	fmt.Printf("✓ 已生成默认配置: %s（推荐直接运行 clipkb 在图形界面中完成配置）\n", *cfgPath)
 }
 
-func runDaemon(args []string) {
-	fs := flag.NewFlagSet("run", flag.ExitOnError)
-	cfgPath := fs.String("c", defaultConfigPath(), "配置文件路径")
-	_ = fs.Parse(args)
+// workerManager manages hot-reloadable background workers (capture watcher, Feishu WS, AI timer).
+type workerManager struct {
+	rootCtx context.Context
+	srv     *server.Server
+	mu      sync.Mutex
+	cancel  context.CancelFunc
+}
 
-	cfg, vault, org, fsCli, srv := loadApp(*cfgPath)
+func (m *workerManager) Restart(cfg *config.Config) {
+	m.mu.Lock()
+	if m.cancel != nil {
+		m.cancel()
+	}
+	wCtx, cancel := context.WithCancel(m.rootCtx)
+	m.cancel = cancel
+	m.mu.Unlock()
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	_, vault, org, fsCli, bot := m.srv.Snapshot()
 
-	// 1. Start desktop mouse-selection watcher & popup ("加入个人知识库")
+	// 1. Desktop mouse-selection watcher & popup
 	if cfg.Capture.Enabled {
 		go func() {
 			opts := capture.Options{
@@ -130,33 +146,83 @@ func runDaemon(args []string) {
 				MinTextLen:      cfg.Capture.MinTextLen,
 				Hotkey:          cfg.Capture.Hotkey,
 			}
-			err := capture.StartWatcher(ctx, opts, func(text, source string) error {
-				note, err := srv.AddInboxAndNotify(ctx, text, source, nil)
+			err := capture.StartWatcher(wCtx, opts, func(text, source string) error {
+				note, err := m.srv.AddInboxAndNotify(wCtx, text, source, nil)
 				if err != nil {
 					return err
 				}
 				log.Printf("[inbox] 已收录 (%s) -> %s", source, note.RelPath)
 				return nil
 			})
-			if err != nil {
+			if err != nil && wCtx.Err() == nil {
 				log.Printf("[capture] 监听器退出: %v", err)
 			}
 		}()
 	}
 
-	// 2. Start Feishu WebSocket Long Connection (zero public IP/domain needed)
+	// 2. Feishu WebSocket Long Connection
 	if cfg.Feishu.LongConnection && fsCli.AppEnabled() {
-		wsClient := feishu.NewLongConnClient(fsCli, srv.BotHandler())
-		go wsClient.Start(ctx)
+		wsClient := feishu.NewLongConnClient(fsCli, bot)
+		go wsClient.Start(wCtx)
 	}
 
-	// 3. Start Windows native system tray icon & context menu (no-op on Linux)
+	// 3. Optional background AI auto-organizer
+	if cfg.AI.AutoOrganize && org.Enabled() {
+		mins := cfg.AI.OrganizeIntervalMins
+		if mins <= 0 {
+			mins = 10
+		}
+		go func() {
+			ticker := time.NewTicker(time.Duration(mins) * time.Minute)
+			defer ticker.Stop()
+			log.Printf("[ai] 后台定时整理已开启，每 %d 分钟扫描一次 %s", mins, cfg.Obsidian.InboxFolder)
+			for {
+				select {
+				case <-wCtx.Done():
+					return
+				case <-ticker.C:
+					count, errs := org.OrganizeInbox(wCtx, vault, func(n *obsidian.Note) {
+						if fsCli.BitableEnabled() && cfg.Feishu.AutoSync {
+							if recID, err := fsCli.SyncNoteToBitable(wCtx, n); err == nil && recID != "" {
+								_ = vault.UpdateFeishuRecordID(n, recID)
+							}
+						}
+					})
+					if count > 0 || len(errs) > 0 {
+						log.Printf("[ai] 定时整理完成: 归档 %d 条, 失败 %d 条", count, len(errs))
+					}
+				}
+			}
+		}()
+	}
+}
+
+func runDaemon(args []string) {
+	fs := flag.NewFlagSet("run", flag.ExitOnError)
+	cfgPath := fs.String("c", defaultConfigPath(), "配置文件路径")
+	noBrowser := fs.Bool("no-browser", false, "启动时不自动打开图形化界面")
+	_ = fs.Parse(args)
+
+	cfg, vault, _, fsCli, srv := loadApp(*cfgPath)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	wm := &workerManager{rootCtx: ctx, srv: srv}
+	srv.SetReloadHook(func(newCfg *config.Config) {
+		log.Printf("[config] 检测到图形界面配置更新，正在热重载服务...")
+		wm.Restart(newCfg)
+	})
+	wm.Restart(cfg)
+
 	webURL := "http://" + cfg.Server.ListenAddr
 	if strings.HasPrefix(cfg.Server.ListenAddr, ":") {
 		webURL = "http://127.0.0.1" + cfg.Server.ListenAddr
 	} else if strings.HasPrefix(cfg.Server.ListenAddr, "0.0.0.0:") {
 		webURL = "http://127.0.0.1:" + strings.TrimPrefix(cfg.Server.ListenAddr, "0.0.0.0:")
 	}
+
+	// Windows native system tray icon & menu
 	go tray.Start(ctx, tray.Callbacks{
 		OpenWebUI: func() {
 			openBrowser(webURL)
@@ -174,21 +240,23 @@ func runDaemon(args []string) {
 			}
 		},
 		OrganizeInbox: func() {
-			if !org.Enabled() {
+			c, v, o, f, _ := srv.Snapshot()
+			if !o.Enabled() {
 				log.Printf("[tray] AI 整理未启用")
 				return
 			}
-			count, errs := org.OrganizeInbox(ctx, vault, func(n *obsidian.Note) {
-				if fsCli.BitableEnabled() && cfg.Feishu.AutoSync {
-					if recID, err := fsCli.SyncNoteToBitable(ctx, n); err == nil && recID != "" {
-						_ = vault.UpdateFeishuRecordID(n, recID)
+			count, errs := o.OrganizeInbox(ctx, v, func(n *obsidian.Note) {
+				if f.BitableEnabled() && c.Feishu.AutoSync {
+					if recID, err := f.SyncNoteToBitable(ctx, n); err == nil && recID != "" {
+						_ = v.UpdateFeishuRecordID(n, recID)
 					}
 				}
 			})
 			log.Printf("[tray] AI 整理完成: 归档 %d 条, 失败 %d 条", count, len(errs))
 		},
 		SyncFeishu: func() {
-			synced := syncAllToFeishu(ctx, vault, fsCli)
+			_, v, _, f, _ := srv.Snapshot()
+			synced := syncAllToFeishu(ctx, v, f)
 			log.Printf("[tray] 飞书同步完成: 共处理 %d 条", synced)
 		},
 		Quit: func() {
@@ -196,37 +264,6 @@ func runDaemon(args []string) {
 		},
 	})
 
-	// 4. Optional background AI auto-organizer
-	if cfg.AI.AutoOrganize && org.Enabled() {
-		mins := cfg.AI.OrganizeIntervalMins
-		if mins <= 0 {
-			mins = 10
-		}
-		go func() {
-			ticker := time.NewTicker(time.Duration(mins) * time.Minute)
-			defer ticker.Stop()
-			log.Printf("[ai] 后台定时整理已开启，每 %d 分钟扫描一次 %s", mins, cfg.Obsidian.InboxFolder)
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-					count, errs := org.OrganizeInbox(ctx, vault, func(n *obsidian.Note) {
-						if fsCli.BitableEnabled() && cfg.Feishu.AutoSync {
-							if recID, err := fsCli.SyncNoteToBitable(ctx, n); err == nil && recID != "" {
-								_ = vault.UpdateFeishuRecordID(n, recID)
-							}
-						}
-					})
-					if count > 0 || len(errs) > 0 {
-						log.Printf("[ai] 定时整理完成: 归档 %d 条, 失败 %d 条", count, len(errs))
-					}
-				}
-			}
-		}()
-	}
-
-	// 5. Start local Web UI + REST API + Feishu HTTP Webhook server
 	httpSrv := &http.Server{
 		Addr:    cfg.Server.ListenAddr,
 		Handler: srv.Handler(),
@@ -239,13 +276,19 @@ func runDaemon(args []string) {
 		_ = httpSrv.Shutdown(shutCtx)
 	}()
 
+	// Auto-open GUI window shortly after server starts listening
+	if !*noBrowser {
+		go func() {
+			time.Sleep(450 * time.Millisecond)
+			openBrowser(webURL)
+		}()
+	}
+
 	log.Printf("ClipKB 已启动!")
-	log.Printf("  Obsidian Vault  : %s", vault.Root)
-	log.Printf("  Web 检索控制台   : %s", webURL)
+	log.Printf("  Obsidian Vault : %s", vault.Root)
+	log.Printf("  图形化控制台    : %s", webURL)
 	if cfg.Feishu.LongConnection && fsCli.AppEnabled() {
-		log.Printf("  飞书机器人模式   : 长连接 (WebSocket，免公网回调地址)")
-	} else {
-		log.Printf("  飞书 HTTP 回调   : %s/feishu/webhook", webURL)
+		log.Printf("  飞书机器人模式  : 长连接 (WebSocket，免公网)")
 	}
 
 	if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -325,7 +368,7 @@ func runOrganize(args []string) {
 
 	cfg, vault, org, fsCli, _ := loadApp(*cfgPath)
 	if !org.Enabled() {
-		log.Fatal("AI 未启用，请先在 config.json 中配置 ai.base_url 和 ai.model")
+		log.Fatal("AI 未启用，请先在图形界面「设置」中配置 AI 接口")
 	}
 	ctx := context.Background()
 	count, errs := org.OrganizeInbox(ctx, vault, func(n *obsidian.Note) {
@@ -349,7 +392,7 @@ func runSyncFeishu(args []string) {
 
 	_, vault, _, fsCli, _ := loadApp(*cfgPath)
 	if !fsCli.BitableEnabled() && !fsCli.WebhookEnabled() {
-		log.Fatal("飞书未配置，请在 config.json 填写 bitable_app_token/bitable_table_id 或 webhook_url")
+		log.Fatal("飞书未配置，请先在图形界面「设置」中填写飞书参数")
 	}
 	synced := syncAllToFeishu(context.Background(), vault, fsCli)
 	fmt.Printf("☁️ 飞书同步完成：共处理 %d 条笔记。\n", synced)
@@ -389,6 +432,13 @@ func openBrowser(rawURL string) {
 	case "windows":
 		_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", rawURL).Start()
 	case "linux":
+		// Prefer standalone app-window mode if Chromium/Chrome/Edge is available, fallback to xdg-open.
+		for _, browser := range []string{"google-chrome", "chromium", "chromium-browser", "microsoft-edge"} {
+			if _, err := exec.LookPath(browser); err == nil {
+				_ = exec.Command(browser, "--app="+rawURL).Start()
+				return
+			}
+		}
 		_ = exec.Command("xdg-open", rawURL).Start()
 	}
 }

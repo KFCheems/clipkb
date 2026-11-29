@@ -3,11 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ClipKB · 个人知识库控制台</title>
+  <title>ClipKB · 个人知识库桌面控制台</title>
   <style>
     :root {
       --bg: #0f172a;
       --panel: #1e293b;
+      --panel-2: #0b1220;
       --border: #334155;
       --text: #f8fafc;
       --muted: #94a3b8;
@@ -15,29 +16,40 @@
       --accent-hover: #4f46e5;
       --green: #10b981;
       --amber: #f59e0b;
+      --red: #ef4444;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
       background: var(--bg);
       color: var(--text);
-      line-height: 1.6;
-      padding: 24px;
+      line-height: 1.55;
+      padding: 20px 24px 48px;
     }
-    .container { max-width: 1020px; margin: 0 auto; }
+    .container { max-width: 1080px; margin: 0 auto; }
     header {
       display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
-      gap: 12px; margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid var(--border);
+      gap: 14px; margin-bottom: 20px; padding-bottom: 16px; border-bottom: 1px solid var(--border);
     }
-    h1 { font-size: 1.45rem; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+    .brand { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    h1 { font-size: 1.4rem; font-weight: 700; }
     .badge {
-      font-size: 0.75rem; background: #312e81; color: #c7d2fe;
-      padding: 3px 9px; border-radius: 999px; font-weight: 500;
+      font-size: 0.74rem; background: #312e81; color: #c7d2fe;
+      padding: 3px 10px; border-radius: 999px; font-weight: 500;
     }
-    .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    .tabs {
+      display: flex; gap: 6px; background: var(--panel-2); padding: 4px;
+      border-radius: 10px; border: 1px solid var(--border);
+    }
+    .tab-btn {
+      background: transparent; color: var(--muted); border: none; border-radius: 7px;
+      padding: 7px 16px; font-size: 0.88rem; font-weight: 600; cursor: pointer;
+    }
+    .tab-btn.active { background: var(--accent); color: #fff; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
     button {
       background: var(--accent); color: #fff; border: none; border-radius: 8px;
-      padding: 8px 14px; font-size: 0.88rem; font-weight: 600; cursor: pointer;
+      padding: 8px 14px; font-size: 0.86rem; font-weight: 600; cursor: pointer;
       transition: background 0.15s;
     }
     button:hover { background: var(--accent-hover); }
@@ -45,26 +57,50 @@
     button.secondary:hover { background: #293548; }
     button.green { background: #059669; }
     button.green:hover { background: #047857; }
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-bottom: 20px; }
-    @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+    button.small { padding: 5px 10px; font-size: 0.78rem; }
+    .view { display: none; }
+    .view.active { display: block; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-bottom: 18px; }
+    @media (max-width: 780px) { .grid { grid-template-columns: 1fr; } }
     .card {
-      background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+      padding: 18px; margin-bottom: 18px;
     }
-    .card h2 { font-size: 1rem; margin-bottom: 12px; color: #e2e8f0; display: flex; justify-content: space-between; }
-    textarea, input, select {
-      width: 100%; background: #0f172a; color: var(--text); border: 1px solid var(--border);
-      border-radius: 8px; padding: 10px 12px; font-size: 0.92rem; font-family: inherit;
+    .grid .card { margin-bottom: 0; }
+    .card h2 {
+      font-size: 1rem; margin-bottom: 12px; color: #e2e8f0;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    }
+    label.field { display: block; margin-bottom: 12px; }
+    label.field span.lbl {
+      display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 5px; font-weight: 500;
+    }
+    textarea, input[type="text"], input[type="password"], input[type="number"], select {
+      width: 100%; background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 9px 12px; font-size: 0.9rem; font-family: inherit;
     }
     textarea { min-height: 92px; resize: vertical; margin-bottom: 10px; }
     .row { display: flex; gap: 10px; align-items: center; }
-    .stats { display: flex; gap: 16px; font-size: 0.85rem; color: var(--muted); margin-top: 8px; flex-wrap: wrap; }
+    .row > * { flex: 1; }
+    .row > button { flex: 0 0 auto; white-space: nowrap; }
+    .switch-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 8px 12px; background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: 8px; margin-bottom: 12px; font-size: 0.88rem;
+    }
+    .switch-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); cursor: pointer; }
+    .presets { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+    .stats { display: flex; gap: 14px; font-size: 0.84rem; color: var(--muted); margin-top: 10px; flex-wrap: wrap; }
     .stats strong { color: var(--text); }
-    .results { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+    .dot.on { background: var(--green); }
+    .dot.off { background: #64748b; }
+    .results { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
     .note-item {
-      background: #0f172a; border: 1px solid var(--border); border-radius: 10px; padding: 14px;
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 14px;
     }
     .note-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
-    .note-title { font-weight: 600; font-size: 0.98rem; color: #f1f5f9; }
+    .note-title { font-weight: 600; font-size: 0.96rem; color: #f1f5f9; }
     .pill {
       font-size: 0.72rem; padding: 2px 8px; border-radius: 999px; background: #1e293b;
       border: 1px solid var(--border); color: #cbd5e1;
@@ -73,61 +109,232 @@
     .pill.organized { border-color: var(--green); color: #a7f3d0; }
     .note-snippet { font-size: 0.88rem; color: #cbd5e1; white-space: pre-wrap; margin-bottom: 8px; }
     .note-meta { font-size: 0.76rem; color: var(--muted); display: flex; gap: 12px; flex-wrap: wrap; }
-    #toast {
-      position: fixed; bottom: 20px; right: 20px; background: #10b981; color: #052e16;
-      padding: 10px 16px; border-radius: 8px; font-weight: 600; font-size: 0.88rem;
-      display: none; box-shadow: 0 10px 25px rgba(0,0,0,0.4); z-index: 999;
-    }
     .bookmarklet {
-      display: inline-block; margin-top: 8px; padding: 5px 10px; border-radius: 6px;
+      display: inline-block; margin-top: 10px; padding: 5px 10px; border-radius: 6px;
       background: #312e81; color: #e0e7ff; text-decoration: none; font-size: 0.8rem;
+    }
+    .save-bar {
+      position: sticky; bottom: 14px; background: rgba(15, 23, 42, 0.94);
+      border: 1px solid var(--accent); border-radius: 12px; padding: 12px 18px;
+      display: flex; justify-content: space-between; align-items: center; gap: 12px;
+      backdrop-filter: blur(8px); box-shadow: 0 12px 30px rgba(0,0,0,0.45);
+    }
+    .hint { font-size: 0.78rem; color: var(--muted); margin-top: 4px; }
+    #toast {
+      position: fixed; bottom: 24px; right: 24px; background: var(--green); color: #052e16;
+      padding: 10px 16px; border-radius: 8px; font-weight: 600; font-size: 0.88rem;
+      display: none; box-shadow: 0 10px 25px rgba(0,0,0,0.45); z-index: 9999; max-width: 420px;
     }
   </style>
 </head>
 <body>
   <div class="container">
     <header>
-      <h1>ClipKB 个人知识库 <span class="badge">Obsidian + AI + 飞书</span></h1>
+      <div class="brand">
+        <h1>ClipKB 个人知识库</h1>
+        <span class="badge">Obsidian · AI · 飞书长连接</span>
+      </div>
+      <div class="tabs">
+        <button class="tab-btn active" id="tab-home" onclick="switchTab('home')">📚 知识库与检索</button>
+        <button class="tab-btn" id="tab-settings" onclick="switchTab('settings')">⚙️ 可视化设置</button>
+      </div>
       <div class="actions">
         <button class="green" onclick="triggerOrganize()">✨ AI 整理 Inbox</button>
-        <button class="secondary" onclick="triggerFeishuSync()">☁️ 同步到飞书</button>
-        <button class="secondary" onclick="loadStats(); runSearch()">🔄 刷新</button>
+        <button class="secondary" onclick="triggerFeishuSync()">☁️ 同步飞书</button>
       </div>
     </header>
 
-    <div class="grid">
-      <div class="card">
-        <h2>📥 快速录入 Inbox</h2>
-        <textarea id="quickText" placeholder="粘贴或输入任何想法、摘录、代码片段，默认作为独立消息存入 Obsidian 00-Inbox..."></textarea>
-        <div class="row">
-          <input id="quickSource" type="text" placeholder="来源备注（可选，如：网页/读书笔记）" />
-          <button onclick="addInbox()" style="white-space:nowrap;">加入知识库</button>
+    <!-- HOME VIEW -->
+    <div id="view-home" class="view active">
+      <div class="grid">
+        <div class="card">
+          <h2>📥 快速录入 Inbox</h2>
+          <textarea id="quickText" placeholder="输入或粘贴任何想法、网页摘录、代码片段，默认独立写入 Obsidian 00-Inbox..."></textarea>
+          <div class="row">
+            <input id="quickSource" type="text" placeholder="来源备注（可选，如：网页/读书）" />
+            <button onclick="addInbox()">加入知识库</button>
+          </div>
+          <div class="stats" id="statsBar">正在加载状态...</div>
+          <div>
+            <a class="bookmarklet" id="bookmarkletLink" href="#">📌 拖到浏览器书签栏：网页划词一键入库</a>
+          </div>
         </div>
-        <div class="stats" id="statsBar">正在加载统计...</div>
-        <div>
-          <a class="bookmarklet" id="bookmarkletLink" href="#">📌 拖到浏览器书签栏：划词一键入库</a>
+
+        <div class="card">
+          <h2>🔍 全文检索知识库</h2>
+          <div class="row" style="margin-bottom:10px;">
+            <input id="searchInput" type="text" placeholder="输入关键词搜索标题、摘要、标签或正文..." onkeydown="if(event.key==='Enter')runSearch()" />
+            <button onclick="runSearch()">检索</button>
+          </div>
+          <div class="row" style="margin-bottom:10px;">
+            <input id="catFilter" type="text" placeholder="按分类筛选（如 01-Tech）" />
+            <input id="tagFilter" type="text" placeholder="按标签筛选（如 inbox）" />
+          </div>
+          <div class="row">
+            <button class="secondary small" onclick="filterOnlyInbox()">只看 Inbox 待整理</button>
+            <button class="secondary small" onclick="clearFilters()">显示全部笔记</button>
+          </div>
+          <p class="hint" style="margin-top:10px;">
+            飞书里直接发消息给机器人即可存入 Inbox，发 <code>/s 关键词</code> 可远程检索。
+          </p>
         </div>
       </div>
 
-      <div class="card">
-        <h2>🔍 全文检索知识库</h2>
-        <div class="row" style="margin-bottom:10px;">
-          <input id="searchInput" type="text" placeholder="输入关键词搜索标题、摘要、标签或正文..." onkeydown="if(event.key==='Enter')runSearch()" />
-          <button onclick="runSearch()" style="white-space:nowrap;">检索</button>
-        </div>
-        <div class="row">
-          <input id="catFilter" type="text" placeholder="按分类筛选（如 01-Tech）" />
-          <input id="tagFilter" type="text" placeholder="按标签筛选（如 inbox）" />
-        </div>
-        <p style="font-size:0.78rem; color:var(--muted); margin-top:10px;">
-          提示：在飞书机器人对话框发送 <code>/s 关键词</code> 也可随时远程检索同一份知识库。
-        </p>
+      <div class="card" style="margin-top:18px;">
+        <h2>📚 笔记列表 <span id="resultCount" style="font-size:0.82rem; color:var(--muted); font-weight:400;"></span></h2>
+        <div class="results" id="results"></div>
       </div>
     </div>
 
-    <div class="card">
-      <h2>📚 笔记列表 <span id="resultCount" style="font-size:0.82rem; color:var(--muted); font-weight:400;"></span></h2>
-      <div class="results" id="results"></div>
+    <!-- SETTINGS VIEW -->
+    <div id="view-settings" class="view">
+      <div class="grid">
+        <div class="card">
+          <h2>🗂️ Obsidian 本地仓库</h2>
+          <label class="field">
+            <span class="lbl">Obsidian 仓库目录</span>
+            <div class="row">
+              <input id="cfg_vault_path" type="text" placeholder="/home/user/ObsidianVault" />
+              <button class="secondary" onclick="pickVaultFolder()">📁 浏览选择</button>
+            </div>
+          </label>
+          <label class="field">
+            <span class="lbl">收件箱文件夹名</span>
+            <input id="cfg_inbox_folder" type="text" placeholder="00-Inbox" />
+          </label>
+          <label class="field">
+            <span class="lbl">AI 归档分类目录（英文逗号分隔）</span>
+            <input id="cfg_categories" type="text" placeholder="01-Tech, 02-Work, 03-Reading, 04-Life, 05-Ideas, 99-Archive" />
+          </label>
+          <div class="switch-row">
+            <span>归档时自动生成/更新各分类 <code>_Index.md</code> (MOC)</span>
+            <input id="cfg_update_moc" type="checkbox" />
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>🖱️ 鼠标划词与快捷键</h2>
+          <div class="switch-row">
+            <span>启用桌面划词监听（选中即弹出“加入知识库”）</span>
+            <input id="cfg_capture_enabled" type="checkbox" />
+          </div>
+          <label class="field">
+            <span class="lbl">触发模式</span>
+            <select id="cfg_capture_mode">
+              <option value="both">鼠标划词弹窗 + 全局快捷键（推荐）</option>
+              <option value="popup">仅鼠标划词弹窗</option>
+              <option value="hotkey">仅全局快捷键</option>
+            </select>
+          </label>
+          <div class="row">
+            <label class="field">
+              <span class="lbl">弹窗停留秒数</span>
+              <input id="cfg_popup_timeout" type="number" min="2" max="30" />
+            </label>
+            <label class="field">
+              <span class="lbl">Windows 全局快捷键</span>
+              <input id="cfg_hotkey" type="text" placeholder="Alt+Shift+K" />
+            </label>
+          </div>
+          <p class="hint">Linux KDE/GNOME 也可将 <code>clipkb capture</code> 绑定到任意系统快捷键。</p>
+        </div>
+      </div>
+
+      <div class="grid" style="margin-top:18px;">
+        <div class="card">
+          <h2>✨ AI 自动分类整理（OpenAI 兼容接口）
+            <button class="secondary small" onclick="testAI()">🧪 测试连接</button>
+          </h2>
+          <div class="switch-row">
+            <span>启用 AI 自动整理与摘要</span>
+            <input id="cfg_ai_enabled" type="checkbox" />
+          </div>
+          <div class="presets">
+            <button class="secondary small" onclick="applyAIPreset('ollama')">预设：本地 Ollama</button>
+            <button class="secondary small" onclick="applyAIPreset('llamacpp')">预设：本地 llama.cpp</button>
+            <button class="secondary small" onclick="applyAIPreset('deepseek')">预设：DeepSeek</button>
+            <button class="secondary small" onclick="applyAIPreset('openai')">预设：OpenAI</button>
+          </div>
+          <label class="field">
+            <span class="lbl">API Base URL</span>
+            <input id="cfg_ai_base_url" type="text" placeholder="http://127.0.0.1:11434/v1" />
+          </label>
+          <div class="row">
+            <label class="field">
+              <span class="lbl">API Key</span>
+              <input id="cfg_ai_api_key" type="password" placeholder="ollama 或 sk-..." />
+            </label>
+            <label class="field">
+              <span class="lbl">模型名称 (Model)</span>
+              <input id="cfg_ai_model" type="text" placeholder="qwen2.5:7b" />
+            </label>
+          </div>
+          <div class="switch-row">
+            <span>开启后台定时自动整理 Inbox</span>
+            <input id="cfg_ai_auto" type="checkbox" />
+          </div>
+          <label class="field">
+            <span class="lbl">定时整理间隔（分钟）</span>
+            <input id="cfg_ai_interval" type="number" min="1" max="1440" />
+          </label>
+        </div>
+
+        <div class="card">
+          <h2>☁️ 飞书接入（长连接免公网 / 多维表格 / 群机器人）
+            <button class="secondary small" onclick="testFeishu()">🧪 测试飞书</button>
+          </h2>
+          <div class="row">
+            <label class="field">
+              <span class="lbl">服务区域</span>
+              <select id="cfg_fs_domain">
+                <option value="https://open.feishu.cn">飞书中国版 (open.feishu.cn)</option>
+                <option value="https://open.larksuite.com">Lark 国际版 (open.larksuite.com)</option>
+              </select>
+            </label>
+          </div>
+          <div class="switch-row">
+            <span>启用飞书官方长连接（WebSocket，无需公网域名）</span>
+            <input id="cfg_fs_longconn" type="checkbox" />
+          </div>
+          <div class="row">
+            <label class="field">
+              <span class="lbl">飞书 App ID</span>
+              <input id="cfg_fs_app_id" type="text" placeholder="cli_..." />
+            </label>
+            <label class="field">
+              <span class="lbl">飞书 App Secret</span>
+              <input id="cfg_fs_app_secret" type="password" placeholder="应用密钥" />
+            </label>
+          </div>
+          <div class="row">
+            <label class="field">
+              <span class="lbl">多维表格 App Token（可选）</span>
+              <input id="cfg_fs_bitable_app" type="text" placeholder="bascn..." />
+            </label>
+            <label class="field">
+              <span class="lbl">多维表格 Table ID（可选）</span>
+              <input id="cfg_fs_bitable_tbl" type="text" placeholder="tbl..." />
+            </label>
+          </div>
+          <label class="field">
+            <span class="lbl">自定义群机器人 Webhook URL（可选，零门槛单向推送）</span>
+            <input id="cfg_fs_webhook" type="text" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." />
+          </label>
+          <label class="field">
+            <span class="lbl">群机器人签名密钥（可选）</span>
+            <input id="cfg_fs_webhook_sec" type="password" placeholder="未开启签名校验可留空" />
+          </label>
+          <div class="switch-row">
+            <span>新收录或 AI 归档后自动同步到飞书</span>
+            <input id="cfg_fs_autosync" type="checkbox" />
+          </div>
+        </div>
+      </div>
+
+      <div class="save-bar" style="margin-top:18px;">
+        <span style="font-size:0.86rem; color:#cbd5e1;">修改配置后点击保存即可实时热重载，无需重启软件或手动编辑任何文件。</span>
+        <button class="green" onclick="saveConfig()" style="padding:10px 22px; font-size:0.92rem;">💾 保存配置并立即生效</button>
+      </div>
     </div>
   </div>
 
@@ -138,13 +345,24 @@
     const bmCode = `javascript:(function(){var t=window.getSelection().toString().trim();if(!t){alert('请先用鼠标选中要保存的文字');return;}fetch('${originUrl}/api/inbox',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({content:t,source:document.title+' ('+location.href+')'})}).then(r=>r.json()).then(d=>{alert('已存入个人知识库 Inbox: '+(d.note?d.note.title:'成功'));}).catch(e=>alert('连接本地 ClipKB 失败: '+e));})();`;
     document.getElementById('bookmarkletLink').setAttribute('href', bmCode);
 
+    let currentConfig = null;
+
+    function switchTab(name) {
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+      document.getElementById('tab-' + name).classList.add('active');
+      document.getElementById('view-' + name).classList.add('active');
+      if (name === 'settings') loadConfig();
+    }
+
     function showToast(msg, isErr) {
       const el = document.getElementById('toast');
       el.textContent = msg;
       el.style.background = isErr ? '#ef4444' : '#10b981';
       el.style.color = isErr ? '#fff' : '#052e16';
       el.style.display = 'block';
-      setTimeout(() => { el.style.display = 'none'; }, 3200);
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => { el.style.display = 'none'; }, 3500);
     }
 
     async function loadStats() {
@@ -153,13 +371,163 @@
       document.getElementById('statsBar').innerHTML =
         `<span>总笔记: <strong>${d.total}</strong></span>` +
         `<span>待整理 Inbox: <strong>${d.inbox}</strong></span>` +
-        `<span>AI: <strong>${d.ai_enabled ? '已启用' : '未配置'}</strong></span>` +
-        `<span>飞书: <strong>${d.feishu_enabled ? '已配置' : '未配置'}</strong></span>`;
+        `<span><i class="dot ${d.capture_enabled ? 'on' : 'off'}"></i>划词: <strong>${d.capture_enabled ? '运行中' : '已暂停'}</strong></span>` +
+        `<span><i class="dot ${d.ai_enabled ? 'on' : 'off'}"></i>AI: <strong>${d.ai_enabled ? '已就绪' : '未配置'}</strong></span>` +
+        `<span><i class="dot ${d.feishu_long_connection ? 'on' : 'off'}"></i>飞书长连接: <strong>${d.feishu_long_connection ? '已启用' : '未启用'}</strong></span>`;
+    }
+
+    async function loadConfig() {
+      const res = await fetch('/api/config');
+      const c = await res.json();
+      currentConfig = c;
+      document.getElementById('cfg_vault_path').value = c.obsidian.vault_path || '';
+      document.getElementById('cfg_inbox_folder').value = c.obsidian.inbox_folder || '00-Inbox';
+      document.getElementById('cfg_categories').value = (c.obsidian.categories || []).join(', ');
+      document.getElementById('cfg_update_moc').checked = !!c.obsidian.update_moc;
+
+      document.getElementById('cfg_capture_enabled').checked = !!c.capture.enabled;
+      document.getElementById('cfg_capture_mode').value = c.capture.mode || 'both';
+      document.getElementById('cfg_popup_timeout').value = c.capture.popup_timeout_sec || 5;
+      document.getElementById('cfg_hotkey').value = c.capture.hotkey || 'Alt+Shift+K';
+
+      document.getElementById('cfg_ai_enabled').checked = !!c.ai.enabled;
+      document.getElementById('cfg_ai_base_url').value = c.ai.base_url || '';
+      document.getElementById('cfg_ai_api_key').value = c.ai.api_key || '';
+      document.getElementById('cfg_ai_model').value = c.ai.model || '';
+      document.getElementById('cfg_ai_auto').checked = !!c.ai.auto_organize;
+      document.getElementById('cfg_ai_interval').value = c.ai.organize_interval_mins || 10;
+
+      document.getElementById('cfg_fs_domain').value = c.feishu.domain || 'https://open.feishu.cn';
+      document.getElementById('cfg_fs_longconn').checked = !!c.feishu.long_connection;
+      document.getElementById('cfg_fs_app_id').value = c.feishu.app_id || '';
+      document.getElementById('cfg_fs_app_secret').value = c.feishu.app_secret || '';
+      document.getElementById('cfg_fs_bitable_app').value = c.feishu.bitable_app_token || '';
+      document.getElementById('cfg_fs_bitable_tbl').value = c.feishu.bitable_table_id || '';
+      document.getElementById('cfg_fs_webhook').value = c.feishu.webhook_url || '';
+      document.getElementById('cfg_fs_webhook_sec').value = c.feishu.webhook_secret || '';
+      document.getElementById('cfg_fs_autosync').checked = !!c.feishu.auto_sync;
+    }
+
+    function collectConfigFromForm() {
+      const base = currentConfig || { server: { listen_addr: '127.0.0.1:18765' }, capture: {}, ai: {}, feishu: {}, obsidian: {} };
+      const cats = document.getElementById('cfg_categories').value
+        .split(/[,，]/).map(s => s.trim()).filter(Boolean);
+      return {
+        server: base.server,
+        obsidian: {
+          vault_path: document.getElementById('cfg_vault_path').value.trim(),
+          inbox_folder: document.getElementById('cfg_inbox_folder').value.trim() || '00-Inbox',
+          categories: cats.length ? cats : ['01-Tech', '02-Work', '03-Reading', '04-Life', '05-Ideas', '99-Archive'],
+          update_moc: document.getElementById('cfg_update_moc').checked
+        },
+        capture: {
+          enabled: document.getElementById('cfg_capture_enabled').checked,
+          mode: document.getElementById('cfg_capture_mode').value,
+          poll_interval_ms: (base.capture && base.capture.poll_interval_ms) || 350,
+          popup_timeout_sec: parseInt(document.getElementById('cfg_popup_timeout').value, 10) || 5,
+          min_text_len: (base.capture && base.capture.min_text_len) || 2,
+          hotkey: document.getElementById('cfg_hotkey').value.trim() || 'Alt+Shift+K'
+        },
+        ai: {
+          enabled: document.getElementById('cfg_ai_enabled').checked,
+          base_url: document.getElementById('cfg_ai_base_url').value.trim(),
+          api_key: document.getElementById('cfg_ai_api_key').value.trim(),
+          model: document.getElementById('cfg_ai_model').value.trim(),
+          auto_organize: document.getElementById('cfg_ai_auto').checked,
+          organize_interval_mins: parseInt(document.getElementById('cfg_ai_interval').value, 10) || 10,
+          timeout_sec: (base.ai && base.ai.timeout_sec) || 60
+        },
+        feishu: {
+          domain: document.getElementById('cfg_fs_domain').value,
+          long_connection: document.getElementById('cfg_fs_longconn').checked,
+          app_id: document.getElementById('cfg_fs_app_id').value.trim(),
+          app_secret: document.getElementById('cfg_fs_app_secret').value.trim(),
+          verification_token: (base.feishu && base.feishu.verification_token) || '',
+          encrypt_key: (base.feishu && base.feishu.encrypt_key) || '',
+          bitable_app_token: document.getElementById('cfg_fs_bitable_app').value.trim(),
+          bitable_table_id: document.getElementById('cfg_fs_bitable_tbl').value.trim(),
+          webhook_url: document.getElementById('cfg_fs_webhook').value.trim(),
+          webhook_secret: document.getElementById('cfg_fs_webhook_sec').value.trim(),
+          auto_sync: document.getElementById('cfg_fs_autosync').checked
+        }
+      };
+    }
+
+    async function saveConfig() {
+      const payload = collectConfigFromForm();
+      const res = await fetch('/api/config', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(payload)
+      });
+      const d = await res.json();
+      if (!res.ok) return showToast(d.error || '保存失败', true);
+      showToast('✓ ' + (d.message || '配置已保存并生效'));
+      loadStats();
+      runSearch();
+    }
+
+    async function pickVaultFolder() {
+      showToast('正在打开系统文件夹选择器...');
+      const res = await fetch('/api/pick-folder', {method: 'POST'});
+      const d = await res.json();
+      if (d.path) {
+        document.getElementById('cfg_vault_path').value = d.path;
+        showToast('✓ 已选择目录：' + d.path);
+      } else if (d.error) {
+        showToast(d.error, true);
+      }
+    }
+
+    function applyAIPreset(kind) {
+      document.getElementById('cfg_ai_enabled').checked = true;
+      if (kind === 'ollama') {
+        document.getElementById('cfg_ai_base_url').value = 'http://127.0.0.1:11434/v1';
+        document.getElementById('cfg_ai_api_key').value = 'ollama';
+        document.getElementById('cfg_ai_model').value = 'qwen2.5:7b';
+      } else if (kind === 'llamacpp') {
+        document.getElementById('cfg_ai_base_url').value = 'http://127.0.0.1:18103/v1';
+        document.getElementById('cfg_ai_api_key').value = 'local';
+        document.getElementById('cfg_ai_model').value = 'qwen';
+      } else if (kind === 'deepseek') {
+        document.getElementById('cfg_ai_base_url').value = 'https://api.deepseek.com/v1';
+        document.getElementById('cfg_ai_model').value = 'deepseek-chat';
+      } else if (kind === 'openai') {
+        document.getElementById('cfg_ai_base_url').value = 'https://api.openai.com/v1';
+        document.getElementById('cfg_ai_model').value = 'gpt-4o-mini';
+      }
+      showToast('已填充预设，记得核对模型/密钥后点击保存');
+    }
+
+    async function testAI() {
+      const c = collectConfigFromForm();
+      showToast('正在测试 AI 接口连通性...');
+      const res = await fetch('/api/test/ai', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(c.ai)
+      });
+      const d = await res.json();
+      if (!res.ok) return showToast(d.error || 'AI 测试失败', true);
+      showToast('✓ ' + d.message);
+    }
+
+    async function testFeishu() {
+      const c = collectConfigFromForm();
+      showToast('正在验证飞书应用凭据...');
+      const res = await fetch('/api/test/feishu', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(c.feishu)
+      });
+      const d = await res.json();
+      if (!res.ok) return showToast(d.error || '飞书测试失败', true);
+      showToast('✓ ' + d.message);
     }
 
     async function addInbox() {
       const content = document.getElementById('quickText').value.trim();
-      const source = document.getElementById('quickSource').value.trim() || 'Web UI';
+      const source = document.getElementById('quickSource').value.trim() || 'GUI';
       if (!content) return showToast('内容不能为空', true);
       const res = await fetch('/api/inbox', {
         method: 'POST',
@@ -171,6 +539,19 @@
       document.getElementById('quickText').value = '';
       showToast('✓ 已存入 Obsidian Inbox');
       loadStats();
+      runSearch();
+    }
+
+    function filterOnlyInbox() {
+      document.getElementById('tagFilter').value = 'inbox';
+      document.getElementById('catFilter').value = '';
+      runSearch();
+    }
+
+    function clearFilters() {
+      document.getElementById('searchInput').value = '';
+      document.getElementById('catFilter').value = '';
+      document.getElementById('tagFilter').value = '';
       runSearch();
     }
 

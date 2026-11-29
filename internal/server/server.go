@@ -1,13 +1,18 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/json"
+	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"clipkb/internal/ai"
@@ -20,18 +25,22 @@ import (
 //go:embed ui/index.html
 var uiFS embed.FS
 
-// Server exposes the local Web UI, REST API, and Feishu Bot webhook endpoint.
+// Server exposes the local GUI, REST API, live config hot-reload, and Feishu webhook endpoint.
 type Server struct {
+	mu        sync.RWMutex
+	cfgPath   string
 	cfg       *config.Config
 	vault     *obsidian.Vault
 	organizer *ai.Organizer
 	feishuCli *feishu.Client
 	bot       *feishu.BotHandler
+	onReload  func(*config.Config)
 }
 
 // New creates a configured HTTP server.
-func New(cfg *config.Config, vault *obsidian.Vault, organizer *ai.Organizer, feishuCli *feishu.Client) *Server {
+func New(cfgPath string, cfg *config.Config, vault *obsidian.Vault, organizer *ai.Organizer, feishuCli *feishu.Client) *Server {
 	return &Server{
+		cfgPath:   cfgPath,
 		cfg:       cfg,
 		vault:     vault,
 		organizer: organizer,
@@ -40,9 +49,18 @@ func New(cfg *config.Config, vault *obsidian.Vault, organizer *ai.Organizer, fei
 	}
 }
 
-// BotHandler returns the shared Feishu Bot event handler.
-func (s *Server) BotHandler() *feishu.BotHandler {
-	return s.bot
+// SetReloadHook registers a callback invoked after configuration is updated via GUI.
+func (s *Server) SetReloadHook(fn func(*config.Config)) {
+	s.mu.Lock()
+	s.onReload = fn
+	s.mu.Unlock()
+}
+
+// Snapshot returns current active components safely.
+func (s *Server) Snapshot() (*config.Config, *obsidian.Vault, *ai.Organizer, *feishu.Client, *feishu.BotHandler) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.cfg, s.vault, s.organizer, s.feishuCli, s.bot
 }
 
 // Handler builds the HTTP mux with CORS support for local browser bookmarklets/extensions.
@@ -53,18 +71,26 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/", http.FileServer(http.FS(uiSub)))
 
 	mux.HandleFunc("/api/stats", s.handleStats)
+	mux.HandleFunc("/api/config", s.handleConfig)
+	mux.HandleFunc("/api/pick-folder", s.handlePickFolder)
+	mux.HandleFunc("/api/test/ai", s.handleTestAI)
+	mux.HandleFunc("/api/test/feishu", s.handleTestFeishu)
 	mux.HandleFunc("/api/inbox", s.handleInbox)
 	mux.HandleFunc("/api/search", s.handleSearch)
 	mux.HandleFunc("/api/organize", s.handleOrganize)
 	mux.HandleFunc("/api/feishu/sync", s.handleFeishuSync)
-	mux.Handle("/feishu/webhook", s.bot)
+	mux.HandleFunc("/feishu/webhook", func(w http.ResponseWriter, r *http.Request) {
+		_, _, _, _, bot := s.Snapshot()
+		bot.ServeHTTP(w, r)
+	})
 
 	return withCORS(mux)
 }
 
 // AddInboxAndNotify saves a note to Obsidian Inbox and triggers optional Feishu Webhook/Bitable sync.
 func (s *Server) AddInboxAndNotify(ctx context.Context, content, source string, tags []string) (*obsidian.Note, error) {
-	note, err := s.vault.AddInbox(content, source, tags)
+	_, vault, _, _, _ := s.Snapshot()
+	note, err := vault.AddInbox(content, source, tags)
 	if err != nil {
 		return nil, err
 	}
@@ -76,22 +102,24 @@ func (s *Server) syncNewNoteAsync(note *obsidian.Note) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	if s.feishuCli.WebhookEnabled() && s.cfg.Feishu.AutoSync {
-		if err := s.feishuCli.PushNoteToWebhook(ctx, note); err != nil {
+	cfg, vault, _, fsCli, _ := s.Snapshot()
+	if fsCli.WebhookEnabled() && cfg.Feishu.AutoSync {
+		if err := fsCli.PushNoteToWebhook(ctx, note); err != nil {
 			log.Printf("[feishu] webhook push error: %v", err)
 		}
 	}
-	if s.feishuCli.BitableEnabled() && s.cfg.Feishu.AutoSync {
-		if recID, err := s.feishuCli.SyncNoteToBitable(ctx, note); err != nil {
+	if fsCli.BitableEnabled() && cfg.Feishu.AutoSync {
+		if recID, err := fsCli.SyncNoteToBitable(ctx, note); err != nil {
 			log.Printf("[feishu] bitable sync error: %v", err)
 		} else if recID != "" {
-			_ = s.vault.UpdateFeishuRecordID(note, recID)
+			_ = vault.UpdateFeishuRecordID(note, recID)
 		}
 	}
 }
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
-	all, err := s.vault.ListNotes()
+	cfg, vault, org, fsCli, _ := s.Snapshot()
+	all, err := vault.ListNotes()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
@@ -103,18 +131,177 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"total":          len(all),
-		"inbox":          inboxCount,
-		"vault_path":     s.vault.Root,
-		"ai_enabled":     s.organizer != nil && s.organizer.Enabled(),
-		"feishu_enabled": s.feishuCli != nil && (s.feishuCli.WebhookEnabled() || s.feishuCli.AppEnabled()),
+		"total":                  len(all),
+		"inbox":                  inboxCount,
+		"vault_path":             vault.Root,
+		"ai_enabled":             org != nil && org.Enabled(),
+		"feishu_enabled":         fsCli != nil && (fsCli.WebhookEnabled() || fsCli.AppEnabled()),
+		"feishu_long_connection": cfg.Feishu.LongConnection && fsCli != nil && fsCli.AppEnabled(),
+		"capture_enabled":        cfg.Capture.Enabled,
 	})
 }
 
-func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		notes, err := s.vault.ListInbox()
+		cfg, _, _, _, _ := s.Snapshot()
+		writeJSON(w, http.StatusOK, cfg)
+
+	case http.MethodPost:
+		var incoming config.Config
+		if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "配置格式无效: " + err.Error()})
+			return
+		}
+		if strings.TrimSpace(incoming.Obsidian.VaultPath) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "Obsidian 仓库目录不能为空"})
+			return
+		}
+		if incoming.Server.ListenAddr == "" {
+			incoming.Server.ListenAddr = "127.0.0.1:18765"
+		}
+		if incoming.Obsidian.InboxFolder == "" {
+			incoming.Obsidian.InboxFolder = "00-Inbox"
+		}
+		if incoming.Feishu.Domain == "" {
+			incoming.Feishu.Domain = "https://open.feishu.cn"
+		}
+
+		newVault, err := obsidian.NewVault(incoming.Obsidian.VaultPath, incoming.Obsidian.InboxFolder, incoming.Obsidian.Categories, incoming.Obsidian.UpdateMOC)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无法打开 Obsidian 目录: " + err.Error()})
+			return
+		}
+
+		if s.cfgPath != "" {
+			if err := config.Save(s.cfgPath, &incoming); err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "保存配置文件失败: " + err.Error()})
+				return
+			}
+		}
+
+		newOrg := ai.NewOrganizer(incoming.AI)
+		newFS := feishu.NewClient(incoming.Feishu)
+		newBot := feishu.NewBotHandler(newFS, newVault, newOrg)
+
+		s.mu.Lock()
+		s.cfg = &incoming
+		s.vault = newVault
+		s.organizer = newOrg
+		s.feishuCli = newFS
+		s.bot = newBot
+		hook := s.onReload
+		s.mu.Unlock()
+
+		if hook != nil {
+			hook(&incoming)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":      true,
+			"message": "配置已保存并实时生效",
+		})
+
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (s *Server) handlePickFolder(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	cfg, _, _, _, _ := s.Snapshot()
+	path, err := PickFolderDialog(cfg.Obsidian.VaultPath)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"cancelled": true, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"path": path})
+}
+
+func (s *Server) handleTestAI(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var aiCfg config.AIConfig
+	if err := json.NewDecoder(r.Body).Decode(&aiCfg); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "参数解析失败"})
+		return
+	}
+	if strings.TrimSpace(aiCfg.BaseURL) == "" || strings.TrimSpace(aiCfg.Model) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请先填写 Base URL 和 Model"})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	payload, _ := json.Marshal(map[string]any{
+		"model":      aiCfg.Model,
+		"max_tokens": 16,
+		"messages": []map[string]string{
+			{"role": "user", "content": "回复OK"},
+		},
+	})
+	endpoint := strings.TrimRight(aiCfg.BaseURL, "/") + "/chat/completions"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if aiCfg.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+aiCfg.APIKey)
+	}
+	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "连接失败: " + err.Error()})
+		return
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": fmt.Sprintf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "AI 接口连接成功 (" + aiCfg.Model + ")"})
+}
+
+func (s *Server) handleTestFeishu(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var fsCfg config.FeishuConfig
+	if err := json.NewDecoder(r.Body).Decode(&fsCfg); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "参数解析失败"})
+		return
+	}
+	cli := feishu.NewClient(fsCfg)
+	if !cli.AppEnabled() && !cli.WebhookEnabled() {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请先填写飞书 App ID / App Secret 或群机器人 Webhook URL"})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	if cli.AppEnabled() {
+		if _, err := cli.GetTenantAccessToken(ctx); err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]any{"error": "飞书应用鉴权失败: " + err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "飞书自建应用鉴权成功！保存后将自动建立长连接。"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "已检测到群机器人 Webhook 地址，保存后即可推送。"})
+}
+
+func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
+	_, vault, _, _, _ := s.Snapshot()
+	switch r.Method {
+	case http.MethodGet:
+		notes, err := vault.ListInbox()
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 			return
@@ -154,7 +341,8 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		limit = 20
 	}
 
-	notes, err := s.vault.ListNotes()
+	_, vault, _, _, _ := s.Snapshot()
+	notes, err := vault.ListNotes()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
@@ -168,15 +356,16 @@ func (s *Server) handleOrganize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if s.organizer == nil || !s.organizer.Enabled() {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "AI 整理未启用，请先在 config.json 配置 ai.base_url 与 ai.model"})
+	cfg, vault, org, fsCli, _ := s.Snapshot()
+	if org == nil || !org.Enabled() {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "AI 整理未启用，请先在「设置」页面配置 AI 接口"})
 		return
 	}
 
-	count, errs := s.organizer.OrganizeInbox(r.Context(), s.vault, func(n *obsidian.Note) {
-		if s.feishuCli != nil && s.feishuCli.BitableEnabled() && s.cfg.Feishu.AutoSync {
-			if recID, err := s.feishuCli.SyncNoteToBitable(r.Context(), n); err == nil && recID != "" {
-				_ = s.vault.UpdateFeishuRecordID(n, recID)
+	count, errs := org.OrganizeInbox(r.Context(), vault, func(n *obsidian.Note) {
+		if fsCli != nil && fsCli.BitableEnabled() && cfg.Feishu.AutoSync {
+			if recID, err := fsCli.SyncNoteToBitable(r.Context(), n); err == nil && recID != "" {
+				_ = vault.UpdateFeishuRecordID(n, recID)
 			}
 		}
 	})
@@ -195,11 +384,12 @@ func (s *Server) handleFeishuSync(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if s.feishuCli == nil || (!s.feishuCli.BitableEnabled() && !s.feishuCli.WebhookEnabled()) {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "飞书同步未配置，请在 config.json 填写飞书多维表格或 Webhook 参数"})
+	_, vault, _, fsCli, _ := s.Snapshot()
+	if fsCli == nil || (!fsCli.BitableEnabled() && !fsCli.WebhookEnabled()) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "飞书同步未配置，请先在「设置」页面填写飞书参数"})
 		return
 	}
-	notes, err := s.vault.ListNotes()
+	notes, err := vault.ListNotes()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
@@ -207,18 +397,18 @@ func (s *Server) handleFeishuSync(w http.ResponseWriter, r *http.Request) {
 	synced := 0
 	var errMsgs []string
 	for _, n := range notes {
-		if s.feishuCli.BitableEnabled() {
-			recID, err := s.feishuCli.SyncNoteToBitable(r.Context(), n)
+		if fsCli.BitableEnabled() {
+			recID, err := fsCli.SyncNoteToBitable(r.Context(), n)
 			if err != nil {
 				errMsgs = append(errMsgs, n.ID+": "+err.Error())
 				continue
 			}
 			if recID != "" && recID != n.FeishuRecordID {
-				_ = s.vault.UpdateFeishuRecordID(n, recID)
+				_ = vault.UpdateFeishuRecordID(n, recID)
 			}
 			synced++
-		} else if s.feishuCli.WebhookEnabled() && n.Status == "inbox" {
-			if err := s.feishuCli.PushNoteToWebhook(r.Context(), n); err != nil {
+		} else if fsCli.WebhookEnabled() && n.Status == "inbox" {
+			if err := fsCli.PushNoteToWebhook(r.Context(), n); err != nil {
 				errMsgs = append(errMsgs, n.ID+": "+err.Error())
 				continue
 			}
